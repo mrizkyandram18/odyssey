@@ -63,6 +63,8 @@ export const LinearPath: React.FC = () => {
   const [activeModalTask, setActiveModalTask] = useState<TaskView | null>(null)
   const [shopConfig, setShopConfig] = useState<RedemptionConfig | null>(null)
   const [earningLocked, setEarningLocked] = useState(false)
+  const [walletCapReached, setWalletCapReached] = useState(false)
+  const [walletBalanceCap, setWalletBalanceCap] = useState<number | null>(null)
   const [earningCap, setEarningCap] = useState<number | null>(null)
   const [earned, setEarned] = useState<number | null>(null)
   const requestIdRef = React.useRef(0)
@@ -77,6 +79,8 @@ export const LinearPath: React.FC = () => {
       if (reqId !== requestIdRef.current) return
       setTasks(data.tasks || [])
       setEarningLocked(Boolean(data.earning_locked))
+      setWalletCapReached(Boolean(data.wallet_cap_reached))
+      setWalletBalanceCap(data.wallet_balance_cap ?? null)
       setEarningCap(data.earning_cap ?? null)
       setEarned(data.earned ?? null)
     } catch (err: any) {
@@ -98,6 +102,8 @@ export const LinearPath: React.FC = () => {
   useEffect(() => {
     setTasks([])
     setEarningLocked(false)
+    setWalletCapReached(false)
+    setWalletBalanceCap(null)
     setEarningCap(null)
     setEarned(null)
   }, [session?.uid])
@@ -533,8 +539,28 @@ export const LinearPath: React.FC = () => {
         </div>
       </div>
 
+      {/* Persistent Wallet Hard Cap Reached Banner (distinct from monthly earning cap) */}
+      {walletCapReached && (
+        <div
+          data-testid="wallet-cap-reached-banner"
+          className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3 shadow-sm"
+        >
+          <div className="w-7 h-7 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0 mt-0.5">
+            <Target className="w-4 h-4" />
+          </div>
+          <div className="space-y-1 text-xs">
+            <p className="font-bold text-text-primary">
+              Batas saldo maksimal {(walletBalanceCap ?? 3200).toLocaleString('id-ID')} Coin telah tercapai.
+            </p>
+            <p className="text-text-secondary leading-relaxed">
+              Saldo wallet dan reservasi tugas PENDING sudah mencapai batas akumulasi maksimal. Kamu tetap dapat mengerjakan misi untuk memperoleh EXP dan menjaga streak.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Persistent Monthly Coin Cap Reached Banner */}
-      {earningLocked && (
+      {!walletCapReached && earningLocked && (
         <div
           data-testid="cap-reached-banner"
           className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3 shadow-sm"

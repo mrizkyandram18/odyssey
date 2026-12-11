@@ -44,6 +44,7 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
     reset_device: false,
     monthly_coin_target: null as number | null,
     monthly_earning_cap: 0,
+    wallet_balance_cap: null as number | null,
     payout_frequency: 'THRESHOLD' as 'THRESHOLD' | 'WEEKLY' | 'MONTHLY',
     minimum_withdrawal_coins: 500,
     payout_weekday: 1,
@@ -181,6 +182,7 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
       // NULL (inherit) passes through; only explicit numbers are baked in.
       monthly_coin_target: member.monthly_coin_target ?? null,
       monthly_earning_cap: member.monthly_earning_cap ?? 0,
+      wallet_balance_cap: member.wallet_balance_cap ?? null,
       payout_frequency: (member.payout_frequency as any) || 'THRESHOLD',
       minimum_withdrawal_coins: member.minimum_withdrawal_coins ?? 500,
       payout_weekday: 1,
@@ -231,6 +233,11 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
         // NULL = inherit: omit the key so the stored NULL survives the save.
         ...(editTarget !== null ? { monthly_coin_target: editTarget } : {}),
         monthly_earning_cap: effectiveCap,
+        ...(editMemberForm.wallet_balance_cap !== (selectedMember.wallet_balance_cap ?? null)
+          ? editMemberForm.wallet_balance_cap != null && editMemberForm.wallet_balance_cap > 0
+            ? { wallet_balance_cap: editMemberForm.wallet_balance_cap }
+            : { clear_wallet_balance_cap: true }
+          : {}),
         payout_frequency: editMemberForm.payout_frequency,
         minimum_withdrawal_coins: editMemberForm.minimum_withdrawal_coins,
       }

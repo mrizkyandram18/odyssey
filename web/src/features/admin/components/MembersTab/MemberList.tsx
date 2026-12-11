@@ -313,6 +313,31 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                                         <span className="font-bold text-status-warning">🔒 Penuh</span>
                                       )}
                                     </div>
+                                    {member.wallet_balance_cap != null && member.wallet_balance_cap > 0 && (
+                                      <div
+                                        data-testid={`wallet-hardcap-${member.uid}`}
+                                        className="pt-1 border-t border-border-subtle/50 text-[10px] text-text-secondary space-y-0.5"
+                                      >
+                                        <div className="flex items-center justify-between">
+                                          <span>Batas Saldo:</span>
+                                          <strong className="font-mono text-text-primary">
+                                            {member.wallet_balance_cap.toLocaleString('id-ID')}
+                                          </strong>
+                                        </div>
+                                        <div className="flex items-center justify-between">
+                                          <span>Wallet / Pending*:</span>
+                                          <span className="font-mono">
+                                            {member.coins.toLocaleString('id-ID')} / {(member.pending_reserved_coins ?? 0).toLocaleString('id-ID')}
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center justify-between">
+                                          <span>Headroom:</span>
+                                          <strong className="font-mono text-text-primary">
+                                            {(member.wallet_headroom ?? 0).toLocaleString('id-ID')} koin
+                                          </strong>
+                                        </div>
+                                      </div>
+                                    )}
                                   </>
                                 )
                               })()}

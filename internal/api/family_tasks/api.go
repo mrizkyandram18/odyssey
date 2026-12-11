@@ -174,6 +174,7 @@ type SubmissionRecord struct {
 	SubmissionType string  `json:"submission_type"`
 	Status         string  `json:"status"`
 	CoinsEarned    int     `json:"coins_earned"`
+	ReservedCoins  int     `json:"reserved_coins,omitempty"`
 	XPEarned       int     `json:"xp_earned"`
 	AdminNotes     *string `json:"admin_notes,omitempty"`
 	CreatedAt      string  `json:"created_at"`
@@ -267,8 +268,11 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	uid := claims.UID
 	familyID := claims.FamilyID
 
-	// 0. Fetch user profile for active check & join-date backlog guard
+	// 0. Fetch user profile for active check, join-date backlog guard & wallet cap
 	var userJoinDateStr string
+	var walletBalanceCap *int
+	var walletBalance int64
+	var isMemberRole bool
 	profRaw, err := a.client.Get(ctx, "odyssey_user_profiles", fmt.Sprintf("uid=eq.%s", uid))
 	if err == nil && len(profRaw) > 0 {
 		var profs []db.UserProfile
@@ -276,6 +280,11 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 			if !profs[0].IsActive {
 				shared.WriteJSONError(w, "akun Anda nonaktif, silakan hubungi admin", http.StatusForbidden)
 				return
+			}
+			walletBalance = profs[0].Coins
+			isMemberRole = (profs[0].Role == "MEMBER")
+			if isMemberRole && profs[0].WalletBalanceCap != nil && *profs[0].WalletBalanceCap > 0 {
+				walletBalanceCap = profs[0].WalletBalanceCap
 			}
 			tzName := fetchSystemTimezone(ctx, a.client)
 			loc, err := time.LoadLocation(tzName)
@@ -417,11 +426,30 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 		taskViews[i] = view
 	}
 
-	// Defense-in-depth: earning cap status (lazy derived)
+	// Defense-in-depth: earning cap status & wallet balance hard cap
 	earningLocked := isEarningHalted(ctx, a.client, uid)
 	cap := getEffectiveEarningCap(ctx, a.client, uid)
 	earned := getEarnedThisPeriodForUser(ctx, a.client, uid)
-	if earningLocked {
+
+	pendingReservedCoins := 0
+	for _, s := range submissions {
+		if s.Status == "PENDING" && s.ReservedCoins > 0 {
+			pendingReservedCoins += s.ReservedCoins
+		}
+	}
+
+	var walletHeadroom *int
+	walletCapReached := false
+	if walletBalanceCap != nil {
+		hr := *walletBalanceCap - int(walletBalance) - pendingReservedCoins
+		if hr < 0 {
+			hr = 0
+		}
+		walletHeadroom = &hr
+		walletCapReached = (hr == 0)
+	}
+
+	if earningLocked || walletCapReached {
 		// Mark coin-earning tasks as earning-locked (UI shows cap reached indicator),
 		// but NEVER block task progression or EXP accumulation (IsLocked remains false).
 		for i := range taskViews {
@@ -432,10 +460,15 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	}
 
 	shared.WriteJSON(w, http.StatusOK, map[string]any{
-		"tasks":          taskViews,
-		"earning_locked": earningLocked,
-		"earning_cap":    cap,
-		"earned":         earned,
+		"tasks":                  taskViews,
+		"earning_locked":         earningLocked,
+		"earning_cap":            cap,
+		"earned":                 earned,
+		"wallet_cap_reached":     walletCapReached,
+		"wallet_balance_cap":     walletBalanceCap,
+		"wallet_balance":         walletBalance,
+		"pending_reserved_coins": pendingReservedCoins,
+		"wallet_headroom":        walletHeadroom,
 	})
 }
 

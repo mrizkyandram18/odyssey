@@ -20,6 +20,7 @@ interface EditMemberModalProps {
     reset_device: boolean
     monthly_coin_target: number | null
     monthly_earning_cap: number
+    wallet_balance_cap: number | null
     payout_frequency: 'THRESHOLD' | 'WEEKLY' | 'MONTHLY'
     minimum_withdrawal_coins: number
     payout_weekday: number
@@ -36,6 +37,7 @@ interface EditMemberModalProps {
       reset_device: boolean
       monthly_coin_target: number | null
       monthly_earning_cap: number
+      wallet_balance_cap: number | null
       payout_frequency: 'THRESHOLD' | 'WEEKLY' | 'MONTHLY'
       minimum_withdrawal_coins: number
       payout_weekday: number
