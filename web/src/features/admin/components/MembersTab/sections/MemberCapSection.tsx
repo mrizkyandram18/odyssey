@@ -337,15 +337,21 @@ export const MemberCapSection: React.FC<MemberCapSectionProps> = ({
             }
             className="w-full p-2.5 rounded-xl bg-surface border border-border-subtle text-xs text-text-primary focus:outline-none focus:border-accent-magic font-mono"
           />
-          <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-surface border border-border-subtle text-[10px]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-xl bg-surface border border-border-subtle text-[10px]">
             <div>
               <span className="text-text-secondary block">Saldo Wallet Aktual</span>
               <strong className="text-text-primary font-mono">{member.coins.toLocaleString('id-ID')} koin</strong>
             </div>
             <div>
-              <span className="text-text-secondary block">Reservasi PENDING (Belum Masuk Wallet)</span>
+              <span className="text-text-secondary block">Reservasi PENDING (Belum Masuk)</span>
               <strong className="text-amber-600 dark:text-amber-400 font-mono">
                 {(member.pending_reserved_coins ?? 0).toLocaleString('id-ID')} koin
+              </strong>
+            </div>
+            <div>
+              <span className="text-text-secondary block">Klaim PENDING</span>
+              <strong className="text-text-primary font-mono">
+                {(member.pending_claims_coins ?? 0).toLocaleString('id-ID')} koin
               </strong>
             </div>
             <div>

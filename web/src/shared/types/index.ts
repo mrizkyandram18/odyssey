@@ -217,6 +217,7 @@ export interface MemberView {
   monthly_earning_cap?: number
   wallet_balance_cap?: number | null
   pending_reserved_coins?: number
+  pending_claims_coins?: number
   wallet_headroom?: number | null
   base_earning_cap?: number
   monthly_adjustment?: number
@@ -306,6 +307,7 @@ export interface TodayTasksResponse {
   wallet_balance_cap?: number | null
   wallet_balance?: number
   pending_reserved_coins?: number
+  pending_claims_coins?: number
   wallet_headroom?: number | null
 }
 

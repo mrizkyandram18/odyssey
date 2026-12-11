@@ -438,10 +438,26 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	pendingClaimsCoins := 0
+	if walletBalanceCap != nil {
+		if claimRaw, err := a.client.Get(ctx, "odyssey_claims", fmt.Sprintf("user_uid=eq.%s&status=eq.PENDING&select=coins_redeemed", uid)); err == nil && len(claimRaw) > 0 {
+			var claimRows []struct {
+				CoinsRedeemed int `json:"coins_redeemed"`
+			}
+			if err := json.Unmarshal(claimRaw, &claimRows); err == nil {
+				for _, c := range claimRows {
+					if c.CoinsRedeemed > 0 {
+						pendingClaimsCoins += c.CoinsRedeemed
+					}
+				}
+			}
+		}
+	}
+
 	var walletHeadroom *int
 	walletCapReached := false
 	if walletBalanceCap != nil {
-		hr := *walletBalanceCap - int(walletBalance) - pendingReservedCoins
+		hr := *walletBalanceCap - int(walletBalance) - pendingReservedCoins - pendingClaimsCoins
 		if hr < 0 {
 			hr = 0
 		}
@@ -468,6 +484,7 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 		"wallet_balance_cap":     walletBalanceCap,
 		"wallet_balance":         walletBalance,
 		"pending_reserved_coins": pendingReservedCoins,
+		"pending_claims_coins":   pendingClaimsCoins,
 		"wallet_headroom":        walletHeadroom,
 	})
 }

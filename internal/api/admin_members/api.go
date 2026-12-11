@@ -46,6 +46,7 @@ type MemberView struct {
 	MonthlyEarningCap          *int       `json:"monthly_earning_cap,omitempty"`
 	WalletBalanceCap           *int       `json:"wallet_balance_cap,omitempty"`
 	PendingReservedCoins       int        `json:"pending_reserved_coins"`
+	PendingClaimsCoins         int        `json:"pending_claims_coins"`
 	WalletHeadroom             *int       `json:"wallet_headroom,omitempty"`
 	BaseEarningCap             *int       `json:"base_earning_cap,omitempty"`
 	MonthlyAdjustment          int        `json:"monthly_adjustment"`
@@ -773,6 +774,23 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Batch pending claims across users
+	pendingClaimsMap := make(map[string]int, len(uids))
+	claimParams := fmt.Sprintf("user_uid=in.(%s)&status=eq.PENDING&select=user_uid,coins_redeemed", strings.Join(uids, ","))
+	if claimRaw, err := a.client.Get(ctx, "odyssey_claims", claimParams); err == nil && len(claimRaw) > 0 {
+		var claimRows []struct {
+			UserUID       string `json:"user_uid"`
+			CoinsRedeemed int    `json:"coins_redeemed"`
+		}
+		if err := json.Unmarshal(claimRaw, &claimRows); err == nil {
+			for _, r := range claimRows {
+				if r.CoinsRedeemed > 0 {
+					pendingClaimsMap[r.UserUID] += r.CoinsRedeemed
+				}
+			}
+		}
+	}
+
 	items := make([]MemberView, len(profs))
 	for i, p := range profs {
 		username := userMap[p.UID]
@@ -811,12 +829,13 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 		}
 		eStatus, eLocked := earningStatus(effCap, earned)
 		pendRes := pendingReservedMap[p.UID]
+		pendClaims := pendingClaimsMap[p.UID]
 		var walletCapPtr *int
 		var walletHeadroomPtr *int
 		if p.Role == "MEMBER" && p.WalletBalanceCap != nil && *p.WalletBalanceCap > 0 {
 			wc := *p.WalletBalanceCap
 			walletCapPtr = &wc
-			hr := wc - int(p.Coins) - pendRes
+			hr := wc - int(p.Coins) - pendRes - pendClaims
 			if hr < 0 {
 				hr = 0
 			}
@@ -838,6 +857,7 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			MonthlyEarningCap:          p.MonthlyEarningCap,
 			WalletBalanceCap:           walletCapPtr,
 			PendingReservedCoins:       pendRes,
+			PendingClaimsCoins:         pendClaims,
 			WalletHeadroom:             walletHeadroomPtr,
 			BaseEarningCap:             p.MonthlyEarningCap,
 			MonthlyAdjustment:          adjMap[p.UID],

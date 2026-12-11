@@ -325,9 +325,9 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                                           </strong>
                                         </div>
                                         <div className="flex items-center justify-between">
-                                          <span>Wallet / Pending*:</span>
+                                          <span>Wallet / Res / Klaim:</span>
                                           <span className="font-mono">
-                                            {member.coins.toLocaleString('id-ID')} / {(member.pending_reserved_coins ?? 0).toLocaleString('id-ID')}
+                                            {member.coins.toLocaleString('id-ID')} / {(member.pending_reserved_coins ?? 0).toLocaleString('id-ID')} / {(member.pending_claims_coins ?? 0).toLocaleString('id-ID')}
                                           </span>
                                         </div>
                                         <div className="flex items-center justify-between">
