@@ -9,6 +9,7 @@ interface MemberCapSectionProps {
     reason?: string
     monthly_coin_target: number | null
     monthly_earning_cap: number
+    wallet_balance_cap?: number | null
   }
   setForm: React.Dispatch<React.SetStateAction<any>>
 }
@@ -40,7 +41,7 @@ export const MemberCapSection: React.FC<MemberCapSectionProps> = ({
       }
     })
   }
-  // NULL (or missing) = inherit system default Â· 0 = no coin payout Â· N = explicit pool.
+  // NULL (or missing) = inherit system default · 0 = no coin payout · N = explicit pool.
   const targetState =
     form.monthly_coin_target == null
       ? 'Ikut default'
@@ -79,7 +80,7 @@ export const MemberCapSection: React.FC<MemberCapSectionProps> = ({
           </div>
         </div>
         <p className="text-[11px] text-text-secondary leading-relaxed">
-          ðŸ’¡ <strong>Rekomendasi Admin:</strong> Set Batas Koin <strong>sama dengan Target Koin</strong>, atau beri toleransi bonus 10%â€“20% (misal Target 3.320 &rarr; Batas 3.500â€“4.000 koin).
+          💡 <strong>Rekomendasi Admin:</strong> Set Batas Koin <strong>sama dengan Target Koin</strong>, atau beri toleransi bonus 10%–20% (misal Target 3.320 &rarr; Batas 3.500–4.000 koin).
         </p>
       </div>
 
@@ -306,6 +307,59 @@ export const MemberCapSection: React.FC<MemberCapSectionProps> = ({
             >
               {member.earning_locked ? '🔒 Batas Tercapai' : '✓ Masih Bisa Memperoleh Koin'}
             </span>
+          </div>
+        </div>
+
+        {/* Hard Cap Akumulasi Saldo Wallet (Per-Member) */}
+        <div className="pt-2 border-t border-border-subtle/60 space-y-2">
+          <div className="flex items-center justify-between">
+            <label htmlFor="input-wallet-balance-cap" className="text-[11px] font-bold text-text-primary">
+              Batas Maksimal Saldo Wallet (Hard Cap Akumulasi):
+            </label>
+            <span className="text-[10px] text-text-secondary font-mono">
+              {form.wallet_balance_cap != null && form.wallet_balance_cap > 0
+                ? `${form.wallet_balance_cap.toLocaleString('id-ID')} koin`
+                : 'Tanpa batas saldo'}
+            </span>
+          </div>
+          <input
+            id="input-wallet-balance-cap"
+            type="number"
+            min={1}
+            max={100000}
+            value={form.wallet_balance_cap ?? ''}
+            placeholder="Kosongkan = tanpa batas akumulasi"
+            onChange={(e) =>
+              setForm((prev: any) => ({
+                ...prev,
+                wallet_balance_cap: e.target.value === '' ? null : parseInt(e.target.value, 10),
+              }))
+            }
+            className="w-full p-2.5 rounded-xl bg-surface border border-border-subtle text-xs text-text-primary focus:outline-none focus:border-accent-magic font-mono"
+          />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-xl bg-surface border border-border-subtle text-[10px]">
+            <div>
+              <span className="text-text-secondary block">Saldo Wallet Aktual</span>
+              <strong className="text-text-primary font-mono">{member.coins.toLocaleString('id-ID')} koin</strong>
+            </div>
+            <div>
+              <span className="text-text-secondary block">Reservasi PENDING (Belum Masuk)</span>
+              <strong className="text-amber-600 dark:text-amber-400 font-mono">
+                {(member.pending_reserved_coins ?? 0).toLocaleString('id-ID')} koin
+              </strong>
+            </div>
+            <div>
+              <span className="text-text-secondary block">Klaim PENDING</span>
+              <strong className="text-text-primary font-mono">
+                {(member.pending_claims_coins ?? 0).toLocaleString('id-ID')} koin
+              </strong>
+            </div>
+            <div>
+              <span className="text-text-secondary block">Sisa Headroom Wallet</span>
+              <strong className="text-text-primary font-mono">
+                {member.wallet_headroom != null ? `${member.wallet_headroom.toLocaleString('id-ID')} koin` : '∞'}
+              </strong>
+            </div>
           </div>
         </div>
 

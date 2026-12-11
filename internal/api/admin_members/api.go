@@ -44,6 +44,10 @@ type MemberView struct {
 	Coins                      int64      `json:"coins"`
 	MonthlyCoinTarget          *int       `json:"monthly_coin_target,omitempty"`
 	MonthlyEarningCap          *int       `json:"monthly_earning_cap,omitempty"`
+	WalletBalanceCap           *int       `json:"wallet_balance_cap,omitempty"`
+	PendingReservedCoins       int        `json:"pending_reserved_coins"`
+	PendingClaimsCoins         int        `json:"pending_claims_coins"`
+	WalletHeadroom             *int       `json:"wallet_headroom,omitempty"`
 	BaseEarningCap             *int       `json:"base_earning_cap,omitempty"`
 	MonthlyAdjustment          int        `json:"monthly_adjustment"`
 	EffectiveEarningCap        *int       `json:"effective_earning_cap,omitempty"`
@@ -77,6 +81,8 @@ type CreateMemberRequest struct {
 	IncomeStatus           *string `json:"income_status,omitempty"`
 	MonthlyCoinTarget      *int    `json:"monthly_coin_target,omitempty"`
 	MonthlyEarningCap      *int    `json:"monthly_earning_cap,omitempty"`
+	WalletBalanceCap       *int    `json:"wallet_balance_cap,omitempty"`
+	ClearWalletBalanceCap  *bool   `json:"clear_wallet_balance_cap,omitempty"`
 	PayoutFrequency        *string `json:"payout_frequency,omitempty"`
 	MinimumWithdrawalCoins *int    `json:"minimum_withdrawal_coins,omitempty"`
 	PayoutWeekday          *int    `json:"payout_weekday,omitempty"`
@@ -94,6 +100,8 @@ type UpdateMemberRequest struct {
 	ResetDevice            *bool   `json:"reset_device,omitempty"`
 	MonthlyCoinTarget      *int    `json:"monthly_coin_target,omitempty"`
 	MonthlyEarningCap      *int    `json:"monthly_earning_cap,omitempty"`
+	WalletBalanceCap       *int    `json:"wallet_balance_cap,omitempty"`
+	ClearWalletBalanceCap  *bool   `json:"clear_wallet_balance_cap,omitempty"`
 	PayoutFrequency        *string `json:"payout_frequency,omitempty"`
 	MinimumWithdrawalCoins *int    `json:"minimum_withdrawal_coins,omitempty"`
 	PayoutWeekday          *int    `json:"payout_weekday,omitempty"`
@@ -393,7 +401,7 @@ func getEarnedThisPeriod(ctx context.Context, client db.SupabaseClient, uids []s
 		loc = time.FixedZone("WIB", 7*3600)
 	}
 	nowInTz := time.Now().In(loc)
-	// Calendar month: 1 â†’ last day (earning cap), not target_earning 1-24
+	// Calendar month: 1 → last day (earning cap), not target_earning 1-24
 	lastDay := time.Date(nowInTz.Year(), nowInTz.Month()+1, 0, 0, 0, 0, 0, loc).Day()
 	periodStart := time.Date(nowInTz.Year(), nowInTz.Month(), 1, 0, 0, 0, 0, loc).UTC().Format(time.RFC3339)
 	periodEnd := time.Date(nowInTz.Year(), nowInTz.Month(), lastDay+1, 0, 0, 0, 0, loc).UTC().Format(time.RFC3339)
@@ -676,6 +684,7 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 		Coins             int64      `json:"coins"`
 		MonthlyCoinTarget *int       `json:"monthly_coin_target"`
 		MonthlyEarningCap *int       `json:"monthly_earning_cap"`
+		WalletBalanceCap  *int       `json:"wallet_balance_cap"`
 		BlockedAt         *time.Time `json:"blocked_at"`
 		BlockedBy         *string    `json:"blocked_by"`
 		BlockReason       *string    `json:"block_reason"`
@@ -711,14 +720,14 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 
 	// Hoist system config reads to avoid duplicate Supabase calls per member
 	_, loc := resolveTimezone(ctx, a.client)
-	// Earning cap uses calendar month (1 â†’ last day), not 1-24 target period
+	// Earning cap uses calendar month (1 → last day), not 1-24 target period
 	nowForCap := time.Now().In(loc)
 	capLastDay := time.Date(nowForCap.Year(), nowForCap.Month()+1, 0, 0, 0, 0, 0, loc).Day()
 	earnedMap := getEarnedThisPeriodWithLoc(ctx, a.client, uids, loc, 1, capLastDay)
 	defaultTarget := getDefaultMonthlyTarget(ctx, a.client)
 	// Hoisted once: level-bonus map + ceiling for the effective cap (no per-member reads).
 	_, capCeiling := getCapBonusConfig(ctx, a.client)
-	// Inactivity tracking (read-only, cycle-aware) â€” reuse hoisted loc/days
+	// Inactivity tracking (read-only, cycle-aware) — reuse hoisted loc/days
 	isActiveMap := make(map[string]bool, len(profs))
 	for _, p := range profs {
 		isActiveMap[p.UID] = p.IsActive
@@ -750,6 +759,38 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Batch pending reserved coins across ALL periods per user
+	pendingReservedMap := make(map[string]int, len(uids))
+	pendParams := fmt.Sprintf("user_uid=in.(%s)&status=eq.PENDING&reserved_coins=gt.0&select=user_uid,reserved_coins", strings.Join(uids, ","))
+	if pendRaw, err := a.client.Get(ctx, "odyssey_task_submissions", pendParams); err == nil && len(pendRaw) > 0 {
+		var pendRows []struct {
+			UserUID       string `json:"user_uid"`
+			ReservedCoins int    `json:"reserved_coins"`
+		}
+		if err := json.Unmarshal(pendRaw, &pendRows); err == nil {
+			for _, r := range pendRows {
+				pendingReservedMap[r.UserUID] += r.ReservedCoins
+			}
+		}
+	}
+
+	// Batch pending claims across users
+	pendingClaimsMap := make(map[string]int, len(uids))
+	claimParams := fmt.Sprintf("user_uid=in.(%s)&status=eq.PENDING&select=user_uid,coins_redeemed", strings.Join(uids, ","))
+	if claimRaw, err := a.client.Get(ctx, "odyssey_claims", claimParams); err == nil && len(claimRaw) > 0 {
+		var claimRows []struct {
+			UserUID       string `json:"user_uid"`
+			CoinsRedeemed int    `json:"coins_redeemed"`
+		}
+		if err := json.Unmarshal(claimRaw, &claimRows); err == nil {
+			for _, r := range claimRows {
+				if r.CoinsRedeemed > 0 {
+					pendingClaimsMap[r.UserUID] += r.CoinsRedeemed
+				}
+			}
+		}
+	}
+
 	items := make([]MemberView, len(profs))
 	for i, p := range profs {
 		username := userMap[p.UID]
@@ -757,7 +798,7 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			username = p.UID
 		}
 		tgt := p.MonthlyCoinTarget
-		if tgt == nil {
+		if tgt == nil && p.Role == "MEMBER" {
 			q := defaultTarget
 			tgt = &q
 		}
@@ -773,7 +814,7 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 		}
 
 		var effCap int
-		if incomeStatus != "CONFIGURED" || p.MonthlyEarningCap == nil || *p.MonthlyEarningCap <= 0 {
+		if p.Role != "MEMBER" || incomeStatus != "CONFIGURED" || p.MonthlyEarningCap == nil || *p.MonthlyEarningCap <= 0 {
 			effCap = 0
 		} else {
 			base := *p.MonthlyEarningCap
@@ -787,6 +828,19 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		eStatus, eLocked := earningStatus(effCap, earned)
+		pendRes := pendingReservedMap[p.UID]
+		pendClaims := pendingClaimsMap[p.UID]
+		var walletCapPtr *int
+		var walletHeadroomPtr *int
+		if p.Role == "MEMBER" && p.WalletBalanceCap != nil && *p.WalletBalanceCap > 0 {
+			wc := *p.WalletBalanceCap
+			walletCapPtr = &wc
+			hr := wc - int(p.Coins) - pendRes - pendClaims
+			if hr < 0 {
+				hr = 0
+			}
+			walletHeadroomPtr = &hr
+		}
 
 		items[i] = MemberView{
 			UID:                        p.UID,
@@ -801,6 +855,10 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			Coins:                      p.Coins,
 			MonthlyCoinTarget:          tgt,
 			MonthlyEarningCap:          p.MonthlyEarningCap,
+			WalletBalanceCap:           walletCapPtr,
+			PendingReservedCoins:       pendRes,
+			PendingClaimsCoins:         pendClaims,
+			WalletHeadroom:             walletHeadroomPtr,
 			BaseEarningCap:             p.MonthlyEarningCap,
 			MonthlyAdjustment:          adjMap[p.UID],
 			EffectiveEarningCap:        &effCap,
@@ -1241,6 +1299,26 @@ func (a *API) HandleUpdateMember(w http.ResponseWriter, r *http.Request, targetU
 
 		if _, err := a.client.RPC(ctx, "odyssey_admin_update_member_income_config", rpcPayload); err != nil {
 			shared.WriteJSONError(w, "gagal update budget earning: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if req.WalletBalanceCap != nil || (req.ClearWalletBalanceCap != nil && *req.ClearWalletBalanceCap) {
+		auditReason := "Perubahan batas maksimal saldo wallet oleh admin"
+		if req.Reason != nil && strings.TrimSpace(*req.Reason) != "" {
+			auditReason = strings.TrimSpace(*req.Reason)
+		}
+		walletPayload := map[string]any{
+			"p_target_uid": targetUID,
+			"p_admin_uid":  claims.UID,
+			"p_reason":     auditReason,
+		}
+		if req.ClearWalletBalanceCap != nil && *req.ClearWalletBalanceCap {
+			walletPayload["p_wallet_cap"] = nil
+		} else if req.WalletBalanceCap != nil {
+			walletPayload["p_wallet_cap"] = *req.WalletBalanceCap
+		}
+		if _, err := a.client.RPC(ctx, "odyssey_admin_set_wallet_balance_cap", walletPayload); err != nil {
+			shared.WriteJSONError(w, "gagal update batas saldo wallet: "+err.Error(), http.StatusBadRequest)
 			return
 		}
 	}

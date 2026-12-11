@@ -174,6 +174,7 @@ type SubmissionRecord struct {
 	SubmissionType string  `json:"submission_type"`
 	Status         string  `json:"status"`
 	CoinsEarned    int     `json:"coins_earned"`
+	ReservedCoins  int     `json:"reserved_coins,omitempty"`
 	XPEarned       int     `json:"xp_earned"`
 	AdminNotes     *string `json:"admin_notes,omitempty"`
 	CreatedAt      string  `json:"created_at"`
@@ -267,8 +268,11 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	uid := claims.UID
 	familyID := claims.FamilyID
 
-	// 0. Fetch user profile for active check & join-date backlog guard
+	// 0. Fetch user profile for active check, join-date backlog guard & wallet cap
 	var userJoinDateStr string
+	var walletBalanceCap *int
+	var walletBalance int64
+	var isMemberRole bool
 	profRaw, err := a.client.Get(ctx, "odyssey_user_profiles", fmt.Sprintf("uid=eq.%s", uid))
 	if err == nil && len(profRaw) > 0 {
 		var profs []db.UserProfile
@@ -276,6 +280,11 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 			if !profs[0].IsActive {
 				shared.WriteJSONError(w, "akun Anda nonaktif, silakan hubungi admin", http.StatusForbidden)
 				return
+			}
+			walletBalance = profs[0].Coins
+			isMemberRole = (profs[0].Role == "MEMBER")
+			if isMemberRole && profs[0].WalletBalanceCap != nil && *profs[0].WalletBalanceCap > 0 {
+				walletBalanceCap = profs[0].WalletBalanceCap
 			}
 			tzName := fetchSystemTimezone(ctx, a.client)
 			loc, err := time.LoadLocation(tzName)
@@ -417,29 +426,66 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 		taskViews[i] = view
 	}
 
-	// Defense-in-depth: earning cap status (lazy derived)
+	// Defense-in-depth: earning cap status & wallet balance hard cap
 	earningLocked := isEarningHalted(ctx, a.client, uid)
 	cap := getEffectiveEarningCap(ctx, a.client, uid)
 	earned := getEarnedThisPeriodForUser(ctx, a.client, uid)
-	if earningLocked {
-		// Mark all UNLOCKED coin-earning tasks as earning-locked (UI can show HALTED badge)
-		for i := range taskViews {
-			if taskViews[i].Status == "UNLOCKED" {
-				taskViews[i].EarningLocked = true
-				taskViews[i].IsLocked = true
+
+	pendingReservedCoins := 0
+	for _, s := range submissions {
+		if s.Status == "PENDING" && s.ReservedCoins > 0 {
+			pendingReservedCoins += s.ReservedCoins
+		}
+	}
+
+	pendingClaimsCoins := 0
+	if walletBalanceCap != nil {
+		if claimRaw, err := a.client.Get(ctx, "odyssey_claims", fmt.Sprintf("user_uid=eq.%s&status=eq.PENDING&select=coins_redeemed", uid)); err == nil && len(claimRaw) > 0 {
+			var claimRows []struct {
+				CoinsRedeemed int `json:"coins_redeemed"`
 			}
-			// Also annotate PENDING-free LOCKED tasks that would otherwise be earnable
-			if taskViews[i].Status == "LOCKED" && taskViews[i].RewardCoins > 0 {
+			if err := json.Unmarshal(claimRaw, &claimRows); err == nil {
+				for _, c := range claimRows {
+					if c.CoinsRedeemed > 0 {
+						pendingClaimsCoins += c.CoinsRedeemed
+					}
+				}
+			}
+		}
+	}
+
+	var walletHeadroom *int
+	walletCapReached := false
+	if walletBalanceCap != nil {
+		hr := *walletBalanceCap - int(walletBalance) - pendingReservedCoins - pendingClaimsCoins
+		if hr < 0 {
+			hr = 0
+		}
+		walletHeadroom = &hr
+		walletCapReached = (hr == 0)
+	}
+
+	if earningLocked || walletCapReached {
+		// Mark coin-earning tasks as earning-locked (UI shows cap reached indicator),
+		// but NEVER block task progression or EXP accumulation (IsLocked remains false).
+		for i := range taskViews {
+			if taskViews[i].RewardCoins > 0 {
 				taskViews[i].EarningLocked = true
 			}
 		}
 	}
 
 	shared.WriteJSON(w, http.StatusOK, map[string]any{
-		"tasks":          taskViews,
-		"earning_locked": earningLocked,
-		"earning_cap":    cap,
-		"earned":         earned,
+		"tasks":                  taskViews,
+		"earning_locked":         earningLocked,
+		"earning_cap":            cap,
+		"earned":                 earned,
+		"wallet_cap_reached":     walletCapReached,
+		"wallet_balance_cap":     walletBalanceCap,
+		"wallet_balance":         walletBalance,
+		"pending_reserved_coins": pendingReservedCoins,
+		"pending_claims_coins":   pendingClaimsCoins,
+		"wallet_headroom":        walletHeadroom,
 	})
 }
 
@@ -472,10 +518,8 @@ func (a *API) HandleSubmit(w http.ResponseWriter, r *http.Request) {
 		shared.WriteJSONError(w, "akun Anda diblokir, tidak dapat mengerjakan tugas", http.StatusForbidden)
 		return
 	}
-	if isEarningHalted(ctx, a.client, uid) {
-		shared.WriteJSONError(w, "EARNING_CAP_REACHED: batas earning bulanan tercapai, tidak dapat mengerjakan tugas lagi sampai periode berikutnya", http.StatusForbidden)
-		return
-	}
+	// NOTE: Reaching monthly earning cap must NEVER block task submission.
+	// Tasks completed after cap is reached award 0 coins, full EXP, and maintain streaks.
 
 	// Extract Task ID from path: /api/tasks/{id}/submit
 	path := strings.TrimPrefix(r.URL.Path, "/api/tasks/")
@@ -552,7 +596,7 @@ func (a *API) HandleSubmit(w http.ResponseWriter, r *http.Request) {
 
 		// Decision/finance scenario (MINI_GAME + config.scenario): never trust
 		// the client-reported score/balance. Recompute authoritatively from
-		// the task config stored in DB and force the completion score.
+		// the task config stored in DB.
 		if targetTask.TaskType == "MINI_GAME" {
 			if _, hasScenario := tasks.GetDecisionScenario(targetTask.Config); hasScenario {
 				var choices map[string]any
@@ -561,14 +605,27 @@ func (a *API) HandleSubmit(w http.ResponseWriter, r *http.Request) {
 						choices = cMap
 					}
 				}
-				finalBalance, err := tasks.ValidateDecisionChoices(targetTask.Config, choices)
-				if err != nil {
-					shared.WriteJSONError(w, "hasil permainan tidak valid: "+err.Error(), http.StatusBadRequest)
-					return
+
+				gameName, _ := targetTask.Config["game"].(string)
+				if strings.TrimSpace(gameName) == "DECISION_PRIORITY" {
+					score, finalBalance, err := tasks.EvaluateDecisionPriorityScore(targetTask.Config, choices)
+					if err != nil {
+						shared.WriteJSONError(w, "hasil permainan tidak valid: "+err.Error(), http.StatusBadRequest)
+						return
+					}
+					answers["choices"] = choices
+					answers["final_balance"] = finalBalance
+					answers["score"] = score
+				} else {
+					finalBalance, err := tasks.ValidateDecisionChoices(targetTask.Config, choices)
+					if err != nil {
+						shared.WriteJSONError(w, "hasil permainan tidak valid: "+err.Error(), http.StatusBadRequest)
+						return
+					}
+					answers["choices"] = choices
+					answers["final_balance"] = finalBalance
+					answers["score"] = 100
 				}
-				answers["choices"] = choices
-				answers["final_balance"] = finalBalance
-				answers["score"] = 100
 			}
 		}
 

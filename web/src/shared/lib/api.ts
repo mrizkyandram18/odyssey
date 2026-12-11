@@ -158,7 +158,7 @@ export const profileApi = {
 }
 
 export const tasksApi = {
-  getToday: () => apiClient.get<{ tasks: TaskView[]; earning_locked?: boolean; earning_cap?: number; earned?: number }>('/api/tasks/today'),
+  getToday: () => apiClient.get<{ tasks: TaskView[]; earning_locked?: boolean; earning_cap?: number; earned?: number; wallet_cap_reached?: boolean; wallet_balance_cap?: number | null; wallet_balance?: number; pending_reserved_coins?: number; wallet_headroom?: number | null }>('/api/tasks/today'),
   submit: (taskId: number, data: { submission_type?: string; answers?: Record<string, any>; payload?: Record<string, any> }) =>
     apiClient.post<SubmitTaskResponse>(`/api/tasks/${taskId}/submit`, data),
 }
