@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react'
 import { adminTasksApi } from '../../../shared/lib/api'
-import type { TaskView, TaskType } from '../../../shared/types'
+import type { TaskView, TaskType, BatchDuplicateResponse } from '../../../shared/types'
 import { buildTaskConfig } from './taskConfigBuilder'
 
 export interface NewTaskFormState {
@@ -79,12 +79,22 @@ const getInitialNewTask = (date: string): NewTaskFormState => ({
 const getLocalTodayString = (): string =>
   new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
 
+function generateBatchIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `batch-${crypto.randomUUID()}`
+  }
+  return `batch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 export function useAdminTasks() {
   const [selectedDate, setSelectedDate] = useState(() => getLocalTodayString())
   const [tasks, setTasks] = useState<TaskView[]>([])
+  const [missingDatesToToday, setMissingDatesToToday] = useState<string[]>([])
+  const [coveredDates, setCoveredDates] = useState<string[]>([])
   const [isFetching, setIsFetching] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [processingId, setProcessingId] = useState<number | null>(null)
+  const [isBatchDuplicating, setIsBatchDuplicating] = useState(false)
 
   // Create modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
@@ -153,11 +163,21 @@ export function useAdminTasks() {
 
   const fetchTasks = useCallback(async (date: string) => {
     const effectiveDate = date || getLocalTodayString()
+    const monthStr = effectiveDate.slice(0, 7)
     setIsFetching(true)
     setError(null)
     try {
-      const res = await adminTasksApi.getTasks(effectiveDate)
+      const [res, summary] = await Promise.all([
+        adminTasksApi.getTasks(effectiveDate),
+        typeof adminTasksApi.getMonthSummary === 'function'
+          ? adminTasksApi.getMonthSummary(monthStr).catch(() => null)
+          : Promise.resolve(null),
+      ])
       setTasks(res || [])
+      if (summary) {
+        setMissingDatesToToday(summary.missing_dates_to_today || [])
+        setCoveredDates(summary.covered_dates || [])
+      }
     } catch (err: any) {
       setError(err?.message || 'Gagal memuat daftar tugas')
     } finally {
@@ -263,6 +283,31 @@ export function useAdminTasks() {
       alert(`Gagal menduplikasi tugas: ${err?.message || 'Terjadi kesalahan'}`)
     } finally {
       setProcessingId(null)
+    }
+  }
+
+  const handleBatchDuplicateTask = async (
+    taskId: number,
+    targetDates: string[],
+    options?: { idempotencyKey?: string; keepTitle?: boolean; skipNonEmptyDates?: boolean }
+  ): Promise<BatchDuplicateResponse | null> => {
+    if (targetDates.length === 0) return null
+    setIsBatchDuplicating(true)
+    try {
+      const idempotencyKey = options?.idempotencyKey || generateBatchIdempotencyKey()
+      const res = await adminTasksApi.duplicateTaskToDates(taskId, {
+        target_dates: targetDates,
+        idempotency_key: idempotencyKey,
+        keep_title: options?.keepTitle ?? true,
+        skip_non_empty_dates: options?.skipNonEmptyDates ?? true,
+      })
+      await fetchTasks(selectedDate)
+      return res
+    } catch (err: any) {
+      alert(`Gagal menduplikasi tugas ke tanggal kosong: ${err?.message || 'Terjadi kesalahan'}`)
+      return null
+    } finally {
+      setIsBatchDuplicating(false)
     }
   }
 
@@ -413,11 +458,14 @@ export function useAdminTasks() {
 
   return {
     tasks,
+    missingDatesToToday,
+    coveredDates,
     selectedDate,
     setSelectedDate,
     isFetching,
     error,
     processingId,
+    isBatchDuplicating,
     fetchTasks,
     isCreateModalOpen,
     newTask,
@@ -427,6 +475,7 @@ export function useAdminTasks() {
     closeCreateModal,
     handleCreateTask,
     handleDuplicateTask,
+    handleBatchDuplicateTask,
     handleDeleteTask,
     editingTask,
     editTaskForm,

@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"odyssey/pkg/db"
 	"odyssey/pkg/payout"
 	"odyssey/pkg/shared"
+	"odyssey/pkg/tasks"
 )
 
 type API struct {
@@ -31,46 +33,75 @@ func NewAPI(client db.SupabaseClient) *API {
 	}
 }
 
+type MonthlyCapHistoryEntry struct {
+	PeriodYear        int     `json:"period_year"`
+	PeriodMonth       int     `json:"period_month"`
+	Period            string  `json:"period"`
+	IncomeStatus      string  `json:"income_status"`
+	MonthlyEarningCap *int    `json:"monthly_earning_cap,omitempty"`
+	EffectiveCap      int     `json:"effective_cap"`
+	CapSource         string  `json:"cap_source"`
+	AssignedBy        *string `json:"assigned_by,omitempty"`
+	UpdatedAt         string  `json:"updated_at,omitempty"`
+}
+
 type MemberView struct {
-	UID                        string     `json:"uid"`
-	FamilyID                   string     `json:"family_id"`
-	ExplorerName               string     `json:"explorer_name"`
-	Username                   string     `json:"username"`
-	Role                       string     `json:"role"`
-	IsActive                   bool       `json:"is_active"`
-	IncomeStatus               string     `json:"income_status"`
-	Level                      int        `json:"level"`
-	XP                         int64      `json:"xp"`
-	Coins                      int64      `json:"coins"`
-	MonthlyCoinTarget          *int       `json:"monthly_coin_target,omitempty"`
-	MonthlyEarningCap          *int       `json:"monthly_earning_cap,omitempty"`
-	WalletBalanceCap           *int       `json:"wallet_balance_cap,omitempty"`
-	PendingReservedCoins       int        `json:"pending_reserved_coins"`
-	PendingClaimsCoins         int        `json:"pending_claims_coins"`
-	WalletHeadroom             *int       `json:"wallet_headroom,omitempty"`
-	BaseEarningCap             *int       `json:"base_earning_cap,omitempty"`
-	MonthlyAdjustment          int        `json:"monthly_adjustment"`
-	EffectiveEarningCap        *int       `json:"effective_earning_cap,omitempty"`
-	EarnedThisPeriod           int        `json:"earned_this_period,omitempty"`
-	EarningStatus              string     `json:"earning_status,omitempty"`
-	EarningLocked              bool       `json:"earning_locked"`
-	BlockedAt                  *time.Time `json:"blocked_at,omitempty"`
-	BlockedBy                  *string    `json:"blocked_by,omitempty"`
-	BlockReason                *string    `json:"block_reason,omitempty"`
-	CurrentCycleStart          string     `json:"current_cycle_start,omitempty"`
-	CurrentCycleEnd            string     `json:"current_cycle_end,omitempty"`
-	LastCompletedAt            *time.Time `json:"last_completed_at,omitempty"`
-	LastCompletedDate          *string    `json:"last_completed_date,omitempty"`
-	CompletedTasksCurrentCycle int        `json:"completed_tasks_current_cycle"`
-	InactiveDays               *int       `json:"inactive_days,omitempty"`
-	HasCurrentCycleActivity    bool       `json:"has_current_cycle_activity"`
-	InactivityStatus           string     `json:"inactivity_status"`
-	PayoutFrequency            string     `json:"payout_frequency,omitempty"`
-	MinimumWithdrawalCoins     *int       `json:"minimum_withdrawal_coins,omitempty"`
-	PayoutConfigSource         string     `json:"payout_config_source,omitempty"`
-	AvatarFrame                string     `json:"avatar_frame,omitempty"`
-	AvatarEffect               string     `json:"avatar_effect,omitempty"`
-	CreatedAt                  time.Time  `json:"created_at"`
+	UID                           string                   `json:"uid"`
+	FamilyID                      string                   `json:"family_id"`
+	ExplorerName                  string                   `json:"explorer_name"`
+	Username                      string                   `json:"username"`
+	Role                          string                   `json:"role"`
+	IsActive                      bool                     `json:"is_active"`
+	IncomeStatus                  string                   `json:"income_status"`
+	Level                         int                      `json:"level"`
+	XP                            int64                    `json:"xp"`
+	Coins                         int64                    `json:"coins"`
+	MonthlyCoinTarget             *int                     `json:"monthly_coin_target,omitempty"`
+	MonthlyEarningCap             *int                     `json:"monthly_earning_cap,omitempty"`
+	WalletBalanceCap              *int                     `json:"wallet_balance_cap,omitempty"`
+	PendingReservedCoins          int                      `json:"pending_reserved_coins"`
+	PendingClaimsCoins            int                      `json:"pending_claims_coins"`
+	WalletHeadroom                *int                     `json:"wallet_headroom,omitempty"`
+	BaseEarningCap                *int                     `json:"base_earning_cap,omitempty"`
+	MonthlyAdjustment             int                      `json:"monthly_adjustment"`
+	EffectiveEarningCap           *int                     `json:"effective_earning_cap,omitempty"`
+	EarnedThisPeriod              int                      `json:"earned_this_period,omitempty"`
+	ReservedThisPeriod            int                      `json:"reserved_this_period"`
+	RemainingAllowance            int                      `json:"remaining_allowance"`
+	EarningStatus                 string                   `json:"earning_status,omitempty"`
+	EarningLocked                 bool                     `json:"earning_locked"`
+	CapSource                     string                   `json:"cap_source,omitempty"`
+	CapPeriod                     string                   `json:"cap_period,omitempty"`
+	CapConfirmedForPeriod         bool                     `json:"cap_confirmed_for_period"`
+	InheritedFromPeriod           string                   `json:"inherited_from_period,omitempty"`
+	MonthlyHistory                []MonthlyCapHistoryEntry `json:"monthly_history,omitempty"`
+	EligibleTaskRewardTotal       int                      `json:"eligible_task_reward_total"`
+	OpenTaskRewardTotal           int                      `json:"open_task_reward_total"`
+	OpenAutoRewardTotal           int                      `json:"open_auto_reward_total"`
+	OpenManualRewardTotal         int                      `json:"open_manual_reward_total"`
+	ProjectedAdditionalAchievable int                      `json:"projected_additional_achievable"`
+	ProjectedAchievableThisMonth  int                      `json:"projected_achievable_this_month"`
+	HistoricalExceededCap         bool                     `json:"historical_exceeded_cap"`
+	ScheduleGap                   int                      `json:"schedule_gap"`
+	ProjectedGap                  int                      `json:"projected_gap"`
+	OpportunityStatus             string                   `json:"opportunity_status,omitempty"`
+	BlockedAt                     *time.Time               `json:"blocked_at,omitempty"`
+	BlockedBy                     *string                  `json:"blocked_by,omitempty"`
+	BlockReason                   *string                  `json:"block_reason,omitempty"`
+	CurrentCycleStart             string                   `json:"current_cycle_start,omitempty"`
+	CurrentCycleEnd               string                   `json:"current_cycle_end,omitempty"`
+	LastCompletedAt               *time.Time               `json:"last_completed_at,omitempty"`
+	LastCompletedDate             *string                  `json:"last_completed_date,omitempty"`
+	CompletedTasksCurrentCycle    int                      `json:"completed_tasks_current_cycle"`
+	InactiveDays                  *int                     `json:"inactive_days,omitempty"`
+	HasCurrentCycleActivity       bool                     `json:"has_current_cycle_activity"`
+	InactivityStatus              string                   `json:"inactivity_status"`
+	PayoutFrequency               string                   `json:"payout_frequency,omitempty"`
+	MinimumWithdrawalCoins        *int                     `json:"minimum_withdrawal_coins,omitempty"`
+	PayoutConfigSource            string                   `json:"payout_config_source,omitempty"`
+	AvatarFrame                   string                   `json:"avatar_frame,omitempty"`
+	AvatarEffect                  string                   `json:"avatar_effect,omitempty"`
+	CreatedAt                     time.Time                `json:"created_at"`
 }
 
 type CreateMemberRequest struct {
@@ -95,6 +126,8 @@ type UpdateMemberRequest struct {
 	Role                   *string `json:"role,omitempty"`
 	IncomeStatus           *string `json:"income_status,omitempty"`
 	Reason                 *string `json:"reason,omitempty"`
+	PeriodYear             *int    `json:"period_year,omitempty"`
+	PeriodMonth            *int    `json:"period_month,omitempty"`
 	IsActive               *bool   `json:"is_active,omitempty"`
 	Password               *string `json:"password,omitempty"`
 	ResetDevice            *bool   `json:"reset_device,omitempty"`
@@ -193,7 +226,7 @@ func getCapBonusConfig(ctx context.Context, client db.SupabaseClient) (bonusValu
 			Value string `json:"value"`
 		}
 		if err := json.Unmarshal(raw, &rows); err == nil && len(rows) > 0 {
-			if v, err := strconv.Atoi(strings.TrimSpace(rows[0].Value)); err == nil && v > 0 {
+			if v, err := strconv.Atoi(strings.TrimSpace(rows[0].Value)); err == nil && v >= 0 {
 				ceiling = v
 			}
 		}
@@ -314,7 +347,9 @@ func upsertPayoutConfig(ctx context.Context, client db.SupabaseClient, uid strin
 			} else {
 				// try system default weekday
 				if raw, err := client.Get(ctx, "odyssey_system_config", "key=eq.default_payout_weekday&select=value"); err == nil {
-					var r2 []struct{ Value string `json:"value"` }
+					var r2 []struct {
+						Value string `json:"value"`
+					}
 					if err := json.Unmarshal(raw, &r2); err == nil && len(r2) > 0 {
 						if v, err := strconv.Atoi(strings.TrimSpace(r2[0].Value)); err == nil && v >= 0 && v <= 6 {
 							effWd = v
@@ -335,7 +370,9 @@ func upsertPayoutConfig(ctx context.Context, client db.SupabaseClient, uid strin
 			effMs = *ms
 		} else {
 			if raw, err := client.Get(ctx, "odyssey_system_config", "key=eq.redemption_start_day&select=value"); err == nil {
-				var r2 []struct{ Value string `json:"value"` }
+				var r2 []struct {
+					Value string `json:"value"`
+				}
 				if err := json.Unmarshal(raw, &r2); err == nil && len(r2) > 0 {
 					if v, err := strconv.Atoi(strings.TrimSpace(r2[0].Value)); err == nil {
 						effMs = v
@@ -347,7 +384,9 @@ func upsertPayoutConfig(ctx context.Context, client db.SupabaseClient, uid strin
 			effMe = *me
 		} else {
 			if raw, err := client.Get(ctx, "odyssey_system_config", "key=eq.redemption_end_day&select=value"); err == nil {
-				var r2 []struct{ Value string `json:"value"` }
+				var r2 []struct {
+					Value string `json:"value"`
+				}
 				if err := json.Unmarshal(raw, &r2); err == nil && len(r2) > 0 {
 					if v, err := strconv.Atoi(strings.TrimSpace(r2[0].Value)); err == nil {
 						effMe = v
@@ -589,6 +628,350 @@ func getInactivityTrackingWithBounds(ctx context.Context, client db.SupabaseClie
 	return result
 }
 
+type monthlyTargetRow struct {
+	UserUID           string  `json:"user_uid"`
+	PeriodStart       string  `json:"period_start"`
+	PeriodEnd         string  `json:"period_end"`
+	Target            *int    `json:"target"`
+	MonthlyEarningCap *int    `json:"monthly_earning_cap"`
+	IncomeStatus      string  `json:"income_status"`
+	AssignedBy        *string `json:"assigned_by"`
+	UpdatedAt         string  `json:"updated_at"`
+	CreatedAt         string  `json:"created_at"`
+}
+
+type opportunityTask struct {
+	ID             int64          `json:"id"`
+	Title          string         `json:"title"`
+	TaskType       string         `json:"task_type"`
+	EvaluationType string         `json:"evaluation_type"`
+	StepOrder      int            `json:"step_order"`
+	ActiveDate     string         `json:"active_date"`
+	RewardCoins    int            `json:"reward_coins"`
+	Config         map[string]any `json:"config"`
+	TargetScope    string         `json:"target_scope"`
+	TargetUserUID  string         `json:"target_user_uid"`
+	IsActive       bool           `json:"is_active"`
+}
+
+type memberOpportunityMetrics struct {
+	RemainingAllowance            int
+	EligibleTaskRewardTotal       int
+	OpenTaskRewardTotal           int
+	OpenAutoRewardTotal           int
+	OpenManualRewardTotal         int
+	ProjectedAdditionalAchievable int
+	ProjectedAchievableThisMonth  int
+	HistoricalExceededCap         bool
+	ScheduleGap                   int
+	ProjectedGap                  int
+	OpportunityStatus             string
+}
+
+func computeEffectiveCapForConfig(role, incomeStatus string, baseCap *int, ceiling, deduction int) int {
+	if role != "MEMBER" || incomeStatus != "CONFIGURED" || baseCap == nil || *baseCap <= 0 {
+		return 0
+	}
+	base := *baseCap
+	if ceiling >= 0 && base > ceiling {
+		base = ceiling
+	}
+	eff := base - deduction
+	if eff < 0 {
+		return 0
+	}
+	return eff
+}
+
+func resolveMemberMonthlyCapContinuity(
+	rows []monthlyTargetRow,
+	profRole, profIncomeStatus string,
+	profCap *int,
+	reqYear, reqMonth, ceiling int,
+	curAdj int,
+	adjByPeriod map[string]int,
+) (effStatus string, baseCap *int, effCap int, capSource string, capConfirmed bool, inheritedFrom string, history []MonthlyCapHistoryEntry) {
+	reqPeriodStr := fmt.Sprintf("%04d-%02d", reqYear, reqMonth)
+	reqPeriodStart := fmt.Sprintf("%04d-%02d-01", reqYear, reqMonth)
+
+	// Sort a defensive copy of configured rows descending by period_start
+	configured := make([]monthlyTargetRow, 0, len(rows))
+	for _, r := range rows {
+		st := strings.ToUpper(strings.TrimSpace(r.IncomeStatus))
+		if st == "" {
+			continue
+		}
+		r.IncomeStatus = st
+		configured = append(configured, r)
+	}
+	sort.Slice(configured, func(i, j int) bool {
+		return configured[i].PeriodStart > configured[j].PeriodStart
+	})
+
+	// Build monthly history entries for UI inspection
+	if len(configured) > 0 {
+		history = make([]MonthlyCapHistoryEntry, 0, len(configured))
+		for _, r := range configured {
+			if len(r.PeriodStart) < 7 {
+				continue
+			}
+			yr, _ := strconv.Atoi(r.PeriodStart[0:4])
+			mo, _ := strconv.Atoi(r.PeriodStart[5:7])
+			pStr := r.PeriodStart[:7]
+			ded := adjByPeriod[pStr]
+			if pStr == reqPeriodStr && ded == 0 && curAdj > 0 {
+				ded = curAdj
+			}
+			histEff := computeEffectiveCapForConfig(profRole, r.IncomeStatus, r.MonthlyEarningCap, ceiling, ded)
+			history = append(history, MonthlyCapHistoryEntry{
+				PeriodYear:        yr,
+				PeriodMonth:       mo,
+				Period:            pStr,
+				IncomeStatus:      r.IncomeStatus,
+				MonthlyEarningCap: r.MonthlyEarningCap,
+				EffectiveCap:      histEff,
+				CapSource:         "MONTHLY_EXPLICIT",
+				AssignedBy:        r.AssignedBy,
+				UpdatedAt:         r.UpdatedAt,
+			})
+		}
+	}
+
+	var explicitRow *monthlyTargetRow
+	var carryRow *monthlyTargetRow
+	for idx := range configured {
+		r := &configured[idx]
+		if r.PeriodStart == reqPeriodStart {
+			explicitRow = r
+			break
+		}
+		if carryRow == nil && r.PeriodStart < reqPeriodStart {
+			carryRow = r
+		}
+	}
+
+	if explicitRow != nil {
+		effStatus = explicitRow.IncomeStatus
+		baseCap = explicitRow.MonthlyEarningCap
+		capConfirmed = true
+		capSource = "MONTHLY_EXPLICIT"
+	} else if carryRow != nil {
+		effStatus = carryRow.IncomeStatus
+		baseCap = carryRow.MonthlyEarningCap
+		capConfirmed = false
+		capSource = "CARRIED_FORWARD"
+		if len(carryRow.PeriodStart) >= 7 {
+			inheritedFrom = carryRow.PeriodStart[:7]
+		}
+	} else {
+		// Legacy fallback when no monthly row exists
+		normProf := strings.ToUpper(strings.TrimSpace(profIncomeStatus))
+		if normProf == "" {
+			normProf = "NOT_CONFIGURED"
+		}
+		effStatus = normProf
+		baseCap = profCap
+		capConfirmed = false
+		switch normProf {
+		case "CONFIGURED":
+			capSource = "CARRIED_FORWARD"
+		case "DISABLED":
+			capSource = "DISABLED"
+		default:
+			capSource = "NOT_CONFIGURED"
+		}
+	}
+
+	effCap = computeEffectiveCapForConfig(profRole, effStatus, baseCap, ceiling, curAdj)
+	return
+}
+
+func computePerUserOpportunity(
+	memberUID, role, incomeStatus string,
+	effCap, settled, reserved int,
+	joinDateStr string,
+	monthTasks []opportunityTask,
+	subStatusByTask map[int64]string,
+) memberOpportunityMetrics {
+	rem := effCap - settled - reserved
+	if rem < 0 {
+		rem = 0
+	}
+
+	eligible := make([]opportunityTask, 0, len(monthTasks))
+	eligibleTotal := 0
+	openAuto := 0
+	openManual := 0
+	openTasks := make([]opportunityTask, 0, len(monthTasks))
+
+	for _, t := range monthTasks {
+		if !t.IsActive {
+			continue
+		}
+		if strings.ToUpper(strings.TrimSpace(t.TargetScope)) == "USER" && t.TargetUserUID != memberUID {
+			continue
+		}
+		if joinDateStr != "" && t.ActiveDate != "" && t.ActiveDate < joinDateStr {
+			continue
+		}
+		eligible = append(eligible, t)
+		if t.RewardCoins > 0 {
+			eligibleTotal += t.RewardCoins
+		}
+		st := ""
+		if subStatusByTask != nil {
+			st = subStatusByTask[t.ID]
+		}
+		if st == "APPROVED" || st == "PENDING" {
+			continue
+		}
+		openTasks = append(openTasks, t)
+		evalType := tasks.ResolveEvaluationTypeForConfig(t.TaskType, t.EvaluationType, t.Config)
+		if evalType == "AUTO" {
+			openAuto += t.RewardCoins
+		} else {
+			openManual += t.RewardCoins
+		}
+	}
+	_ = eligible
+
+	sort.Slice(openTasks, func(i, j int) bool {
+		if openTasks[i].ActiveDate != openTasks[j].ActiveDate {
+			return openTasks[i].ActiveDate < openTasks[j].ActiveDate
+		}
+		if openTasks[i].StepOrder != openTasks[j].StepOrder {
+			return openTasks[i].StepOrder < openTasks[j].StepOrder
+		}
+		return openTasks[i].ID < openTasks[j].ID
+	})
+
+	simRem := rem
+	projAdd := 0
+	for _, t := range openTasks {
+		if simRem <= 0 || t.RewardCoins <= 0 {
+			continue
+		}
+		evalType := tasks.ResolveEvaluationTypeForConfig(t.TaskType, t.EvaluationType, t.Config)
+		if evalType == "AUTO" {
+			grant := t.RewardCoins
+			if simRem < grant {
+				grant = simRem
+			}
+			projAdd += grant
+			simRem -= grant
+		} else {
+			// ADMIN_REVIEW manual tasks are strictly all-or-nothing
+			if simRem >= t.RewardCoins {
+				projAdd += t.RewardCoins
+				simRem -= t.RewardCoins
+			}
+		}
+	}
+
+	openTotal := openAuto + openManual
+	projTotal := settled + reserved + projAdd
+	histExceeded := settled > effCap
+	scheduleGap := rem - openTotal
+	if scheduleGap < 0 {
+		scheduleGap = 0
+	}
+	projectedGap := rem - projAdd
+	if projectedGap < 0 {
+		projectedGap = 0
+	}
+
+	var oppStatus string
+	if role != "MEMBER" || incomeStatus != "CONFIGURED" || effCap <= 0 {
+		oppStatus = "UNCONFIGURED"
+	} else if rem == 0 {
+		oppStatus = "CAP_REACHED"
+	} else if projectedGap == 0 {
+		oppStatus = "SUFFICIENT"
+	} else if openTotal >= rem {
+		oppStatus = "GRANULARITY_BLOCKED"
+	} else {
+		oppStatus = "SHORTFALL"
+	}
+
+	return memberOpportunityMetrics{
+		RemainingAllowance:            rem,
+		EligibleTaskRewardTotal:       eligibleTotal,
+		OpenTaskRewardTotal:           openTotal,
+		OpenAutoRewardTotal:           openAuto,
+		OpenManualRewardTotal:         openManual,
+		ProjectedAdditionalAchievable: projAdd,
+		ProjectedAchievableThisMonth:  projTotal,
+		HistoricalExceededCap:         histExceeded,
+		ScheduleGap:                   scheduleGap,
+		ProjectedGap:                  projectedGap,
+		OpportunityStatus:             oppStatus,
+	}
+}
+
+func fetchPeriodEarnedAndReserved(
+	ctx context.Context,
+	client db.SupabaseClient,
+	familyID string,
+	uids []string,
+	loc *time.Location,
+	year, month int,
+) (map[string]int, map[string]int) {
+	earnedMap := make(map[string]int, len(uids))
+	reservedMap := make(map[string]int, len(uids))
+	if len(uids) == 0 {
+		return earnedMap, reservedMap
+	}
+
+	if rpcRaw, err := client.RPC(ctx, "odyssey_get_family_monthly_earning_summary", map[string]any{
+		"p_family_id":    familyID,
+		"p_period_year":  year,
+		"p_period_month": month,
+	}); err == nil && len(rpcRaw) > 0 && strings.HasPrefix(strings.TrimSpace(string(rpcRaw)), "[") {
+		var rows []struct {
+			UserUID       string `json:"user_uid"`
+			EarnedCoins   int    `json:"earned_coins"`
+			ReservedCoins int    `json:"reserved_coins"`
+		}
+		if err := json.Unmarshal(rpcRaw, &rows); err == nil {
+			for _, r := range rows {
+				earnedMap[r.UserUID] = r.EarnedCoins
+				reservedMap[r.UserUID] = r.ReservedCoins
+			}
+			return earnedMap, reservedMap
+		}
+	}
+
+	// Fallback query using explicit (period_year, period_month) when available,
+	// with legacy created_at bounds only when period columns are null.
+	periodStart := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, loc)
+	periodEnd := periodStart.AddDate(0, 1, 0)
+	txParams := fmt.Sprintf("user_uid=in.(%s)&type=eq.TASK_REWARD&select=user_uid,amount,period_year,period_month,created_at", strings.Join(uids, ","))
+	if txRaw, err := client.Get(ctx, "odyssey_coin_transactions", txParams); err == nil && len(txRaw) > 0 {
+		var txRows []struct {
+			UserUID     string    `json:"user_uid"`
+			Amount      int       `json:"amount"`
+			PeriodYear  *int      `json:"period_year"`
+			PeriodMonth *int      `json:"period_month"`
+			CreatedAt   time.Time `json:"created_at"`
+		}
+		if err := json.Unmarshal(txRaw, &txRows); err == nil {
+			for _, r := range txRows {
+				if r.PeriodYear != nil && r.PeriodMonth != nil {
+					if *r.PeriodYear == year && *r.PeriodMonth == month {
+						earnedMap[r.UserUID] += r.Amount
+					}
+					continue
+				}
+				// Legacy fallback when period columns are absent/null
+				if r.CreatedAt.IsZero() || (!r.CreatedAt.Before(periodStart) && r.CreatedAt.Before(periodEnd)) {
+					earnedMap[r.UserUID] += r.Amount
+				}
+			}
+		}
+	}
+	return earnedMap, reservedMap
+}
+
 func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 	claims, ok := a.requireAdmin(w, r)
 	if !ok {
@@ -597,6 +980,28 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	page, limit, offset := shared.ParsePagination(r, 50, 100)
+
+	// Optional ?year=YYYY&month=MM query selector for monthly cap continuity
+	_, tzLoc := resolveTimezone(ctx, a.client)
+	nowInTzInit := time.Now().In(tzLoc)
+	targetYear := nowInTzInit.Year()
+	targetMonth := int(nowInTzInit.Month())
+	if ys := strings.TrimSpace(r.URL.Query().Get("year")); ys != "" {
+		parsedY, err := strconv.Atoi(ys)
+		if err != nil || parsedY < 2024 || parsedY > 2100 {
+			shared.WriteJSONError(w, "parameter year harus 2024..2100", http.StatusBadRequest)
+			return
+		}
+		targetYear = parsedY
+	}
+	if ms := strings.TrimSpace(r.URL.Query().Get("month")); ms != "" {
+		parsedM, err := strconv.Atoi(ms)
+		if err != nil || parsedM < 1 || parsedM > 12 {
+			shared.WriteJSONError(w, "parameter month harus 1..12", http.StatusBadRequest)
+			return
+		}
+		targetMonth = parsedM
+	}
 
 	familyID := claims.FamilyID
 	if familyID == "" {
@@ -720,10 +1125,7 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 
 	// Hoist system config reads to avoid duplicate Supabase calls per member
 	_, loc := resolveTimezone(ctx, a.client)
-	// Earning cap uses calendar month (1 → last day), not 1-24 target period
-	nowForCap := time.Now().In(loc)
-	capLastDay := time.Date(nowForCap.Year(), nowForCap.Month()+1, 0, 0, 0, 0, 0, loc).Day()
-	earnedMap := getEarnedThisPeriodWithLoc(ctx, a.client, uids, loc, 1, capLastDay)
+	earnedMap, reservedPeriodMap := fetchPeriodEarnedAndReserved(ctx, a.client, familyID, uids, loc, targetYear, targetMonth)
 	defaultTarget := getDefaultMonthlyTarget(ctx, a.client)
 	// Hoisted once: level-bonus map + ceiling for the effective cap (no per-member reads).
 	_, capCeiling := getCapBonusConfig(ctx, a.client)
@@ -733,10 +1135,10 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 		isActiveMap[p.UID] = p.IsActive
 	}
 	nowInTz := time.Now().In(loc)
-	// Activity/earning cycle = full calendar month (092 reward window), same as cap math above.
-	cycleLastDay := time.Date(nowInTz.Year(), nowInTz.Month()+1, 0, 0, 0, 0, 0, loc).Day()
-	periodStart := time.Date(nowInTz.Year(), nowInTz.Month(), 1, 0, 0, 0, 0, loc)
-	periodEnd := time.Date(nowInTz.Year(), nowInTz.Month(), cycleLastDay+1, 0, 0, 0, 0, loc)
+	reqMonthStart := time.Date(targetYear, time.Month(targetMonth), 1, 0, 0, 0, 0, loc)
+	reqMonthEnd := reqMonthStart.AddDate(0, 1, 0)
+	periodStart := reqMonthStart
+	periodEnd := reqMonthEnd
 	periodStartStr := periodStart.Format("2006-01-02")
 	periodEndStr := periodEnd.AddDate(0, 0, -1).Format("2006-01-02")
 	today := nowInTz
@@ -744,34 +1146,89 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 	trackingMap := getInactivityTrackingWithBounds(ctx, a.client, uids, isActiveMap, periodStart, periodEnd, loc, today, periodStartStr, periodEndStr, threshold)
 	payoutMap, _ := payout.GetEffectivePayoutConfigs(ctx, a.client, uids, time.Now())
 
-	// Batch monthly adjustments for current period (Asia/Jakarta)
-	adjMap := make(map[string]int, len(uids))
-	adjParams := fmt.Sprintf("user_uid=in.(%s)&period_year=eq.%d&period_month=eq.%d&select=user_uid,deduction_amount", strings.Join(uids, ","), nowInTz.Year(), int(nowInTz.Month()))
-	if adjRaw, err := a.client.Get(ctx, "odyssey_member_monthly_adjustments", adjParams); err == nil && len(adjRaw) > 0 {
-		var adjRows []struct {
-			UserUID         string `json:"user_uid"`
-			DeductionAmount int    `json:"deduction_amount"`
-		}
-		if err := json.Unmarshal(adjRaw, &adjRows); err == nil {
-			for _, r := range adjRows {
-				adjMap[r.UserUID] = r.DeductionAmount
+	// Batch monthly targets / cap continuity history for users
+	monthlyTargetsMap := make(map[string][]monthlyTargetRow, len(uids))
+	mtParams := fmt.Sprintf("user_uid=in.(%s)&order=period_start.desc", strings.Join(uids, ","))
+	if mtRaw, err := a.client.Get(ctx, "odyssey_member_monthly_targets", mtParams); err == nil && len(mtRaw) > 0 {
+		var mtRows []monthlyTargetRow
+		if err := json.Unmarshal(mtRaw, &mtRows); err == nil {
+			for _, r := range mtRows {
+				monthlyTargetsMap[r.UserUID] = append(monthlyTargetsMap[r.UserUID], r)
 			}
 		}
 	}
 
-	// Batch pending reserved coins across ALL periods per user
-	pendingReservedMap := make(map[string]int, len(uids))
-	pendParams := fmt.Sprintf("user_uid=in.(%s)&status=eq.PENDING&reserved_coins=gt.0&select=user_uid,reserved_coins", strings.Join(uids, ","))
-	if pendRaw, err := a.client.Get(ctx, "odyssey_task_submissions", pendParams); err == nil && len(pendRaw) > 0 {
-		var pendRows []struct {
-			UserUID       string `json:"user_uid"`
-			ReservedCoins int    `json:"reserved_coins"`
+	// Batch monthly adjustments for requested & historical periods
+	adjMap := make(map[string]int, len(uids))
+	adjHistoryMap := make(map[string]map[string]int, len(uids))
+	adjParams := fmt.Sprintf("user_uid=in.(%s)&select=user_uid,period_year,period_month,deduction_amount", strings.Join(uids, ","))
+	if adjRaw, err := a.client.Get(ctx, "odyssey_member_monthly_adjustments", adjParams); err == nil && len(adjRaw) > 0 {
+		var adjRows []struct {
+			UserUID         string `json:"user_uid"`
+			PeriodYear      int    `json:"period_year"`
+			PeriodMonth     int    `json:"period_month"`
+			DeductionAmount int    `json:"deduction_amount"`
 		}
-		if err := json.Unmarshal(pendRaw, &pendRows); err == nil {
-			for _, r := range pendRows {
-				pendingReservedMap[r.UserUID] += r.ReservedCoins
+		if err := json.Unmarshal(adjRaw, &adjRows); err == nil {
+			for _, r := range adjRows {
+				if (r.PeriodYear == 0 && r.PeriodMonth == 0) || (r.PeriodYear == targetYear && r.PeriodMonth == targetMonth) {
+					adjMap[r.UserUID] = r.DeductionAmount
+				}
+				if r.PeriodYear > 0 && r.PeriodMonth > 0 {
+					if adjHistoryMap[r.UserUID] == nil {
+						adjHistoryMap[r.UserUID] = make(map[string]int)
+					}
+					adjHistoryMap[r.UserUID][fmt.Sprintf("%04d-%02d", r.PeriodYear, r.PeriodMonth)] = r.DeductionAmount
+				}
 			}
 		}
+	}
+
+	// Batch submissions across users (serves wallet pending sum, period reserved fallback, and per-task opp simulation)
+	pendingReservedMap := make(map[string]int, len(uids))
+	subStatusByUserTask := make(map[string]map[int64]string, len(uids))
+	hasRPCReserved := len(reservedPeriodMap) > 0
+	subParams := fmt.Sprintf("user_uid=in.(%s)&select=id,task_id,user_uid,status,reserved_coins,reserved_period_year,reserved_period_month,created_at", strings.Join(uids, ","))
+	if subRaw, err := a.client.Get(ctx, "odyssey_task_submissions", subParams); err == nil && len(subRaw) > 0 {
+		var subRows []struct {
+			ID                  int64     `json:"id"`
+			TaskID              int64     `json:"task_id"`
+			UserUID             string    `json:"user_uid"`
+			Status              string    `json:"status"`
+			ReservedCoins       int       `json:"reserved_coins"`
+			ReservedPeriodYear  *int      `json:"reserved_period_year"`
+			ReservedPeriodMonth *int      `json:"reserved_period_month"`
+			CreatedAt           time.Time `json:"created_at"`
+		}
+		if err := json.Unmarshal(subRaw, &subRows); err == nil {
+			for _, r := range subRows {
+				if r.TaskID > 0 {
+					if subStatusByUserTask[r.UserUID] == nil {
+						subStatusByUserTask[r.UserUID] = make(map[int64]string)
+					}
+					subStatusByUserTask[r.UserUID][r.TaskID] = r.Status
+				}
+				if r.Status == "PENDING" && r.ReservedCoins > 0 {
+					pendingReservedMap[r.UserUID] += r.ReservedCoins
+					if !hasRPCReserved {
+						if r.ReservedPeriodYear != nil && r.ReservedPeriodMonth != nil {
+							if *r.ReservedPeriodYear == targetYear && *r.ReservedPeriodMonth == targetMonth {
+								reservedPeriodMap[r.UserUID] += r.ReservedCoins
+							}
+						} else if r.CreatedAt.IsZero() || (!r.CreatedAt.Before(reqMonthStart) && r.CreatedAt.Before(reqMonthEnd)) {
+							reservedPeriodMap[r.UserUID] += r.ReservedCoins
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Fetch active family tasks for requested month to compute per-user earning opportunity
+	var monthTasks []opportunityTask
+	taskParams := fmt.Sprintf("family_id=eq.%s&active_date=gte.%s&active_date=lte.%s&is_active=eq.true&order=active_date.asc,step_order.asc,id.asc", familyID, periodStartStr, periodEndStr)
+	if tRaw, err := a.client.Get(ctx, "odyssey_tasks", taskParams); err == nil && len(tRaw) > 0 {
+		_ = json.Unmarshal(tRaw, &monthTasks)
 	}
 
 	// Batch pending claims across users
@@ -792,6 +1249,7 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items := make([]MemberView, len(profs))
+	reqPeriodLabel := fmt.Sprintf("%04d-%02d", targetYear, targetMonth)
 	for i, p := range profs {
 		username := userMap[p.UID]
 		if username == "" {
@@ -803,30 +1261,24 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			tgt = &q
 		}
 		earned := earnedMap[p.UID]
+		reservedThisPeriod := reservedPeriodMap[p.UID]
 		tr := trackingMap[p.UID]
 		pc := payoutMap[p.UID]
 		minVal := pc.MinimumWithdrawalCoins
 		pcMin := &minVal
 
-		incomeStatus := strings.ToUpper(strings.TrimSpace(p.IncomeStatus))
-		if incomeStatus == "" {
-			incomeStatus = "NOT_CONFIGURED"
-		}
+		incomeStatus, resolvedBaseCap, effCap, capSource, capConfirmed, inheritedFrom, monthlyHistory := resolveMemberMonthlyCapContinuity(
+			monthlyTargetsMap[p.UID],
+			p.Role,
+			p.IncomeStatus,
+			p.MonthlyEarningCap,
+			targetYear,
+			targetMonth,
+			capCeiling,
+			adjMap[p.UID],
+			adjHistoryMap[p.UID],
+		)
 
-		var effCap int
-		if p.Role != "MEMBER" || incomeStatus != "CONFIGURED" || p.MonthlyEarningCap == nil || *p.MonthlyEarningCap <= 0 {
-			effCap = 0
-		} else {
-			base := *p.MonthlyEarningCap
-			if capCeiling > 0 && base > capCeiling {
-				base = capCeiling
-			}
-			adj := adjMap[p.UID]
-			effCap = base - adj
-			if effCap < 0 {
-				effCap = 0
-			}
-		}
 		eStatus, eLocked := earningStatus(effCap, earned)
 		pendRes := pendingReservedMap[p.UID]
 		pendClaims := pendingClaimsMap[p.UID]
@@ -842,46 +1294,71 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			walletHeadroomPtr = &hr
 		}
 
+		joinDateStr := ""
+		if !p.CreatedAt.IsZero() {
+			joinDateStr = p.CreatedAt.In(loc).Format("2006-01-02")
+		}
+		opp := computePerUserOpportunity(
+			p.UID, p.Role, incomeStatus, effCap, earned, reservedThisPeriod, joinDateStr, monthTasks, subStatusByUserTask[p.UID],
+		)
+
 		items[i] = MemberView{
-			UID:                        p.UID,
-			FamilyID:                   p.FamilyID,
-			ExplorerName:               p.ExplorerName,
-			Username:                   username,
-			Role:                       p.Role,
-			IsActive:                   p.IsActive,
-			IncomeStatus:               incomeStatus,
-			Level:                      p.Level,
-			XP:                         p.XP,
-			Coins:                      p.Coins,
-			MonthlyCoinTarget:          tgt,
-			MonthlyEarningCap:          p.MonthlyEarningCap,
-			WalletBalanceCap:           walletCapPtr,
-			PendingReservedCoins:       pendRes,
-			PendingClaimsCoins:         pendClaims,
-			WalletHeadroom:             walletHeadroomPtr,
-			BaseEarningCap:             p.MonthlyEarningCap,
-			MonthlyAdjustment:          adjMap[p.UID],
-			EffectiveEarningCap:        &effCap,
-			EarnedThisPeriod:           earned,
-			EarningStatus:              eStatus,
-			EarningLocked:              eLocked,
-			BlockedAt:                  p.BlockedAt,
-			BlockedBy:                  p.BlockedBy,
-			BlockReason:                p.BlockReason,
-			CurrentCycleStart:          tr.CurrentCycleStart,
-			CurrentCycleEnd:            tr.CurrentCycleEnd,
-			LastCompletedAt:            tr.LastCompletedAt,
-			LastCompletedDate:          tr.LastCompletedDate,
-			CompletedTasksCurrentCycle: tr.Count,
-			InactiveDays:               tr.InactiveDays,
-			HasCurrentCycleActivity:    tr.HasActivity,
-			InactivityStatus:           tr.Status,
-			PayoutFrequency:            string(pc.Frequency),
-			MinimumWithdrawalCoins:     pcMin,
-			PayoutConfigSource:         pc.Source,
-			AvatarFrame:                p.AvatarFrame,
-			AvatarEffect:               p.AvatarEffect,
-			CreatedAt:                  p.CreatedAt,
+			UID:                           p.UID,
+			FamilyID:                      p.FamilyID,
+			ExplorerName:                  p.ExplorerName,
+			Username:                      username,
+			Role:                          p.Role,
+			IsActive:                      p.IsActive,
+			IncomeStatus:                  incomeStatus,
+			Level:                         p.Level,
+			XP:                            p.XP,
+			Coins:                         p.Coins,
+			MonthlyCoinTarget:             tgt,
+			MonthlyEarningCap:             resolvedBaseCap,
+			WalletBalanceCap:              walletCapPtr,
+			PendingReservedCoins:          pendRes,
+			PendingClaimsCoins:            pendClaims,
+			WalletHeadroom:                walletHeadroomPtr,
+			BaseEarningCap:                resolvedBaseCap,
+			MonthlyAdjustment:             adjMap[p.UID],
+			EffectiveEarningCap:           &effCap,
+			EarnedThisPeriod:              earned,
+			ReservedThisPeriod:            reservedThisPeriod,
+			RemainingAllowance:            opp.RemainingAllowance,
+			EarningStatus:                 eStatus,
+			EarningLocked:                 eLocked,
+			CapSource:                     capSource,
+			CapPeriod:                     reqPeriodLabel,
+			CapConfirmedForPeriod:         capConfirmed,
+			InheritedFromPeriod:           inheritedFrom,
+			MonthlyHistory:                monthlyHistory,
+			EligibleTaskRewardTotal:       opp.EligibleTaskRewardTotal,
+			OpenTaskRewardTotal:           opp.OpenTaskRewardTotal,
+			OpenAutoRewardTotal:           opp.OpenAutoRewardTotal,
+			OpenManualRewardTotal:         opp.OpenManualRewardTotal,
+			ProjectedAdditionalAchievable: opp.ProjectedAdditionalAchievable,
+			ProjectedAchievableThisMonth:  opp.ProjectedAchievableThisMonth,
+			HistoricalExceededCap:         opp.HistoricalExceededCap,
+			ScheduleGap:                   opp.ScheduleGap,
+			ProjectedGap:                  opp.ProjectedGap,
+			OpportunityStatus:             opp.OpportunityStatus,
+			BlockedAt:                     p.BlockedAt,
+			BlockedBy:                     p.BlockedBy,
+			BlockReason:                   p.BlockReason,
+			CurrentCycleStart:             tr.CurrentCycleStart,
+			CurrentCycleEnd:               tr.CurrentCycleEnd,
+			LastCompletedAt:               tr.LastCompletedAt,
+			LastCompletedDate:             tr.LastCompletedDate,
+			CompletedTasksCurrentCycle:    tr.Count,
+			InactiveDays:                  tr.InactiveDays,
+			HasCurrentCycleActivity:       tr.HasActivity,
+			InactivityStatus:              tr.Status,
+			PayoutFrequency:               string(pc.Frequency),
+			MinimumWithdrawalCoins:        pcMin,
+			PayoutConfigSource:            pc.Source,
+			AvatarFrame:                   p.AvatarFrame,
+			AvatarEffect:                  p.AvatarEffect,
+			CreatedAt:                     p.CreatedAt,
 		}
 	}
 
@@ -944,8 +1421,8 @@ func (a *API) HandleCreateMember(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.MonthlyEarningCap != nil {
-		if *req.MonthlyEarningCap < 0 || *req.MonthlyEarningCap > 10000 {
-			shared.WriteJSONError(w, "monthly_earning_cap harus 0..10000", http.StatusBadRequest)
+		if *req.MonthlyEarningCap < 0 {
+			shared.WriteJSONError(w, "monthly_earning_cap harus >= 0", http.StatusBadRequest)
 			return
 		}
 	}
@@ -1049,6 +1526,18 @@ func (a *API) HandleCreateMember(w http.ResponseWriter, r *http.Request) {
 			incomeStatus = norm
 		}
 	}
+	createBonusValue, createCeiling := getCapBonusConfig(ctx, a.client)
+	if incomeStatus == "CONFIGURED" {
+		if req.MonthlyEarningCap == nil || *req.MonthlyEarningCap <= 0 {
+			shared.WriteJSONError(w, "monthly_earning_cap harus > 0 untuk status CONFIGURED", http.StatusBadRequest)
+			return
+		}
+		if createCeiling >= 0 && *req.MonthlyEarningCap > createCeiling {
+			shared.WriteJSONError(w, fmt.Sprintf("monthly_earning_cap (%d) melebihi ceiling global (%d)", *req.MonthlyEarningCap, createCeiling), http.StatusBadRequest)
+			return
+		}
+	}
+
 	profPayload["income_status"] = incomeStatus
 	if targetVal != nil {
 		profPayload["monthly_coin_target"] = *targetVal
@@ -1063,48 +1552,41 @@ func (a *API) HandleCreateMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if incomeStatus == "CONFIGURED" && req.MonthlyEarningCap != nil {
-		_, _ = a.client.MutateAtomic(ctx, http.MethodPost, "odyssey_cap_audit_logs", map[string]any{
-			"user_uid":          uid,
-			"changed_by":        claims.UID,
-			"old_income_status": "NOT_CONFIGURED",
-			"new_income_status": "CONFIGURED",
-			"old_cap":           nil,
-			"new_cap":           *req.MonthlyEarningCap,
-			"reason":            "Initial member income configuration on creation",
-		}, "", "")
-	}
+	_, createLoc := resolveTimezone(ctx, a.client)
+	createNowInTz := time.Now().In(createLoc)
+	createYear, createMonth := createNowInTz.Year(), int(createNowInTz.Month())
+	createPeriodStr := fmt.Sprintf("%04d-%02d", createYear, createMonth)
+	capConfirmed := false
 
-	// 6. Create current-period target history (best-effort)
-	if targetVal != nil {
-		tz := shared.LoadConfig().Timezone
-		if tz == "" {
-			tz = shared.DefaultTimezone
+	// Atomically persist current-month income configuration + audit log when configured on creation
+	if role == "MEMBER" && (req.IncomeStatus != nil || req.MonthlyEarningCap != nil) {
+		capRPC := map[string]any{
+			"p_target_uid":    uid,
+			"p_admin_uid":     claims.UID,
+			"p_period_year":   createYear,
+			"p_period_month":  createMonth,
+			"p_income_status": incomeStatus,
+			"p_reason":        "Initial member income configuration on creation",
 		}
-		if raw, err := a.client.Get(ctx, "odyssey_system_config", "key=eq.timezone&select=value"); err == nil && len(raw) > 0 {
-			var rows []struct {
-				Value string `json:"value"`
-			}
-			if err := json.Unmarshal(raw, &rows); err == nil && len(rows) > 0 && strings.TrimSpace(rows[0].Value) != "" {
-				if _, err := time.LoadLocation(strings.TrimSpace(rows[0].Value)); err == nil {
-					tz = strings.TrimSpace(rows[0].Value)
-				}
-			}
+		if req.MonthlyEarningCap != nil {
+			capRPC["p_monthly_cap"] = *req.MonthlyEarningCap
 		}
-		if loc, err := time.LoadLocation(tz); err == nil {
-			nowInTz := time.Now().In(loc)
-			// Snapshot period = full calendar month (092 reward window).
-			lastDay := time.Date(nowInTz.Year(), nowInTz.Month()+1, 0, 0, 0, 0, 0, loc).Day()
-			ps := time.Date(nowInTz.Year(), nowInTz.Month(), 1, 0, 0, 0, 0, loc).UTC().Format("2006-01-02")
-			pe := time.Date(nowInTz.Year(), nowInTz.Month(), lastDay+1, 0, 0, 0, 0, loc).UTC().Format("2006-01-02")
-			_, _ = a.client.Mutate(ctx, http.MethodPost, "odyssey_member_monthly_targets", map[string]any{
-				"user_uid":     uid,
-				"period_start": ps,
-				"period_end":   pe,
-				"target":       *targetVal,
-				"created_at":   now.Format(time.RFC3339),
-			}, "")
+		if _, rpcErr := a.client.RPC(ctx, "odyssey_admin_set_member_monthly_income_config", capRPC); rpcErr != nil {
+			shared.WriteJSONError(w, "gagal menyimpan konfigurasi budget awal member: "+rpcErr.Error(), http.StatusBadRequest)
+			return
 		}
+		capConfirmed = true
+	} else if targetVal != nil {
+		// Create current-period target history (best-effort)
+		ps := time.Date(createYear, time.Month(createMonth), 1, 0, 0, 0, 0, createLoc).Format("2006-01-02")
+		pe := time.Date(createYear, time.Month(createMonth)+1, 1, 0, 0, 0, 0, createLoc).Format("2006-01-02")
+		_, _ = a.client.Mutate(ctx, http.MethodPost, "odyssey_member_monthly_targets", map[string]any{
+			"user_uid":     uid,
+			"period_start": ps,
+			"period_end":   pe,
+			"target":       *targetVal,
+			"created_at":   now.Format(time.RFC3339),
+		}, "")
 	}
 	// 7. Upsert payout config if any payout fields provided (best-effort)
 	if req.PayoutFrequency != nil || req.MinimumWithdrawalCoins != nil || req.PayoutWeekday != nil || req.PayoutMonthStartDay != nil || req.PayoutMonthEndDay != nil {
@@ -1113,19 +1595,15 @@ func (a *API) HandleCreateMember(w http.ResponseWriter, r *http.Request) {
 	effPayout, _ := payout.GetEffectivePayoutConfig(ctx, a.client, uid, time.Now())
 	minWd := effPayout.MinimumWithdrawalCoins
 	capVal := req.MonthlyEarningCap
-	if capVal == nil {
-		defCap := getDefaultMonthlyEarningCap(ctx, a.client)
-		capVal = &defCap
-	}
-	capInt := 0
-	if capVal != nil {
-		capInt = *capVal
-	}
-	// New members start at level 1; still resolve the effective cap so the
-	// response matches backend enforcement (bonus/ceiling aware).
-	createBonusValue, createCeiling := getCapBonusConfig(ctx, a.client)
-	createEffCap := applyCapBonusCeiling(capInt, 1, createBonusValue, createCeiling)
+	createEffCap := computeEffectiveCapForConfig(role, incomeStatus, capVal, createCeiling, 0)
+	_ = createBonusValue
 	eStatus, eLocked := earningStatus(createEffCap, 0)
+	capSource := "NOT_CONFIGURED"
+	if capConfirmed {
+		capSource = "MONTHLY_EXPLICIT"
+	} else if incomeStatus == "DISABLED" {
+		capSource = "DISABLED"
+	}
 	shared.WriteJSON(w, http.StatusCreated, MemberView{
 		UID:                    uid,
 		FamilyID:               familyID,
@@ -1133,15 +1611,20 @@ func (a *API) HandleCreateMember(w http.ResponseWriter, r *http.Request) {
 		Username:               req.Username,
 		Role:                   role,
 		IsActive:               true,
+		IncomeStatus:           incomeStatus,
 		Level:                  1,
 		XP:                     0,
 		Coins:                  0,
 		MonthlyCoinTarget:      targetVal,
 		MonthlyEarningCap:      capVal,
+		BaseEarningCap:         capVal,
 		EffectiveEarningCap:    &createEffCap,
 		EarnedThisPeriod:       0,
 		EarningStatus:          eStatus,
 		EarningLocked:          eLocked,
+		CapSource:              capSource,
+		CapPeriod:              createPeriodStr,
+		CapConfirmedForPeriod:  capConfirmed,
 		PayoutFrequency:        string(effPayout.Frequency),
 		MinimumWithdrawalCoins: &minWd,
 		PayoutConfigSource:     effPayout.Source,
@@ -1187,10 +1670,18 @@ func (a *API) HandleUpdateMember(w http.ResponseWriter, r *http.Request, targetU
 		}
 	}
 	if req.MonthlyEarningCap != nil {
-		if *req.MonthlyEarningCap < 0 || *req.MonthlyEarningCap > 10000 {
-			shared.WriteJSONError(w, "monthly_earning_cap harus 0..10000", http.StatusBadRequest)
+		if *req.MonthlyEarningCap < 0 {
+			shared.WriteJSONError(w, "monthly_earning_cap harus >= 0", http.StatusBadRequest)
 			return
 		}
+	}
+	if req.PeriodYear != nil && (*req.PeriodYear < 2024 || *req.PeriodYear > 2100) {
+		shared.WriteJSONError(w, "period_year harus 2024..2100", http.StatusBadRequest)
+		return
+	}
+	if req.PeriodMonth != nil && (*req.PeriodMonth < 1 || *req.PeriodMonth > 12) {
+		shared.WriteJSONError(w, "period_month harus 1..12", http.StatusBadRequest)
+		return
 	}
 	// Validate payout fields (canonical rules in pkg/payout)
 	if req.PayoutFrequency != nil {
@@ -1269,7 +1760,7 @@ func (a *API) HandleUpdateMember(w http.ResponseWriter, r *http.Request, targetU
 	}
 
 	// Atomic income configuration update & audit log via single PostgreSQL RPC
-	if req.IncomeStatus != nil || req.MonthlyEarningCap != nil {
+	if req.IncomeStatus != nil || req.MonthlyEarningCap != nil || req.PeriodYear != nil || req.PeriodMonth != nil {
 		var normStatus *string
 		if req.IncomeStatus != nil {
 			norm := strings.ToUpper(strings.TrimSpace(*req.IncomeStatus))
@@ -1297,8 +1788,32 @@ func (a *API) HandleUpdateMember(w http.ResponseWriter, r *http.Request, targetU
 			rpcPayload["p_monthly_cap"] = *req.MonthlyEarningCap
 		}
 
-		if _, err := a.client.RPC(ctx, "odyssey_admin_update_member_income_config", rpcPayload); err != nil {
-			shared.WriteJSONError(w, "gagal update budget earning: "+err.Error(), http.StatusBadRequest)
+		rpcName := "odyssey_admin_update_member_income_config"
+		if req.PeriodYear != nil || req.PeriodMonth != nil {
+			_, updLoc := resolveTimezone(ctx, a.client)
+			nowUpd := time.Now().In(updLoc)
+			pYear := nowUpd.Year()
+			pMonth := int(nowUpd.Month())
+			if req.PeriodYear != nil {
+				pYear = *req.PeriodYear
+			}
+			if req.PeriodMonth != nil {
+				pMonth = *req.PeriodMonth
+			}
+			rpcPayload["p_period_year"] = pYear
+			rpcPayload["p_period_month"] = pMonth
+			rpcName = "odyssey_admin_set_member_monthly_income_config"
+		}
+
+		if _, err := a.client.RPC(ctx, rpcName, rpcPayload); err != nil {
+			errStr := err.Error()
+			statusCode := http.StatusBadRequest
+			if strings.Contains(errStr, "P0029") {
+				statusCode = http.StatusConflict
+			} else if strings.Contains(errStr, "P0003") {
+				statusCode = http.StatusForbidden
+			}
+			shared.WriteJSONError(w, "gagal update budget earning: "+errStr, statusCode)
 			return
 		}
 	}
@@ -1376,9 +1891,8 @@ func (a *API) HandleUpdateMember(w http.ResponseWriter, r *http.Request, targetU
 		if loc, err := time.LoadLocation(tz); err == nil {
 			now := time.Now().In(loc)
 			// Snapshot period = full calendar month (092 reward window).
-			lastDay := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, loc).Day()
-			ps := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc).UTC().Format("2006-01-02")
-			pe := time.Date(now.Year(), now.Month(), lastDay+1, 0, 0, 0, 0, loc).UTC().Format("2006-01-02")
+			ps := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc).Format("2006-01-02")
+			pe := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, loc).Format("2006-01-02")
 			_, _ = a.client.Mutate(ctx, http.MethodPost, "odyssey_member_monthly_targets", map[string]any{
 				"user_uid": targetUID, "period_start": ps, "period_end": pe, "target": *req.MonthlyCoinTarget, "assigned_by": claims.UID, "created_at": time.Now().UTC().Format(time.RFC3339),
 			}, "")
@@ -1416,34 +1930,52 @@ func (a *API) HandleUpdateMember(w http.ResponseWriter, r *http.Request, targetU
 		}
 		_, loc := resolveTimezone(ctx, a.client)
 		nowInTz := time.Now().In(loc)
+		viewYear, viewMonth := nowInTz.Year(), int(nowInTz.Month())
+		if req.PeriodYear != nil {
+			viewYear = *req.PeriodYear
+		}
+		if req.PeriodMonth != nil {
+			viewMonth = *req.PeriodMonth
+		}
+
 		deduction := 0
-		adjRaw, _ := a.client.Get(ctx, "odyssey_member_monthly_adjustments", fmt.Sprintf("user_uid=eq.%s&period_year=eq.%d&period_month=eq.%d&select=deduction_amount", targetUID, nowInTz.Year(), int(nowInTz.Month())))
+		adjHistory := make(map[string]int)
+		adjRaw, _ := a.client.Get(ctx, "odyssey_member_monthly_adjustments", fmt.Sprintf("user_uid=eq.%s&select=period_year,period_month,deduction_amount", targetUID))
 		if len(adjRaw) > 0 {
 			var adjRows []struct {
+				PeriodYear      int `json:"period_year"`
+				PeriodMonth     int `json:"period_month"`
 				DeductionAmount int `json:"deduction_amount"`
 			}
-			if err := json.Unmarshal(adjRaw, &adjRows); err == nil && len(adjRows) > 0 {
-				deduction = adjRows[0].DeductionAmount
+			if err := json.Unmarshal(adjRaw, &adjRows); err == nil {
+				for _, r := range adjRows {
+					if (r.PeriodYear == 0 && r.PeriodMonth == 0) || (r.PeriodYear == viewYear && r.PeriodMonth == viewMonth) {
+						deduction = r.DeductionAmount
+					}
+					if r.PeriodYear > 0 && r.PeriodMonth > 0 {
+						adjHistory[fmt.Sprintf("%04d-%02d", r.PeriodYear, r.PeriodMonth)] = r.DeductionAmount
+					}
+				}
 			}
+		}
+
+		var mtRows []monthlyTargetRow
+		if mtRaw, err := a.client.Get(ctx, "odyssey_member_monthly_targets", fmt.Sprintf("user_uid=eq.%s&order=period_start.desc", targetUID)); err == nil && len(mtRaw) > 0 {
+			_ = json.Unmarshal(mtRaw, &mtRows)
 		}
 
 		_, capCeiling := getCapBonusConfig(ctx, a.client)
-		var effCap int
-		if incomeStatus != "CONFIGURED" || up.MonthlyEarningCap == nil || *up.MonthlyEarningCap <= 0 {
-			effCap = 0
-		} else {
-			base := *up.MonthlyEarningCap
-			if capCeiling > 0 && base > capCeiling {
-				base = capCeiling
-			}
-			effCap = base - deduction
-			if effCap < 0 {
-				effCap = 0
-			}
-		}
+		resolvedStatus, resolvedCap, effCap, capSource, capConfirmed, inheritedFrom, monthlyHistory := resolveMemberMonthlyCapContinuity(
+			mtRows, up.Role, incomeStatus, up.MonthlyEarningCap, viewYear, viewMonth, capCeiling, deduction, adjHistory,
+		)
 
-		earnedMap := getEarnedThisPeriod(ctx, a.client, []string{targetUID})
+		earnedMap, reservedMap := fetchPeriodEarnedAndReserved(ctx, a.client, up.FamilyID, []string{targetUID}, loc, viewYear, viewMonth)
 		earned := earnedMap[targetUID]
+		reserved := reservedMap[targetUID]
+		rem := effCap - earned - reserved
+		if rem < 0 {
+			rem = 0
+		}
 		eStatus, eLocked := earningStatus(effCap, earned)
 		effPayout, _ := payout.GetEffectivePayoutConfig(ctx, a.client, targetUID, time.Now())
 		minWd := effPayout.MinimumWithdrawalCoins
@@ -1454,18 +1986,26 @@ func (a *API) HandleUpdateMember(w http.ResponseWriter, r *http.Request, targetU
 			Username:               username,
 			Role:                   up.Role,
 			IsActive:               up.IsActive,
-			IncomeStatus:           incomeStatus,
+			IncomeStatus:           resolvedStatus,
 			Level:                  up.Level,
 			XP:                     up.XP,
 			Coins:                  up.Coins,
 			MonthlyCoinTarget:      tgt,
-			MonthlyEarningCap:      up.MonthlyEarningCap,
-			BaseEarningCap:         up.MonthlyEarningCap,
+			MonthlyEarningCap:      resolvedCap,
+			BaseEarningCap:         resolvedCap,
 			MonthlyAdjustment:      deduction,
 			EffectiveEarningCap:    &effCap,
 			EarnedThisPeriod:       earned,
+			ReservedThisPeriod:     reserved,
+			RemainingAllowance:     rem,
 			EarningStatus:          eStatus,
 			EarningLocked:          eLocked,
+			CapSource:              capSource,
+			CapPeriod:              fmt.Sprintf("%04d-%02d", viewYear, viewMonth),
+			CapConfirmedForPeriod:  capConfirmed,
+			InheritedFromPeriod:    inheritedFrom,
+			MonthlyHistory:         monthlyHistory,
+			HistoricalExceededCap:  earned > effCap,
 			BlockedAt:              up.BlockedAt,
 			BlockedBy:              up.BlockedBy,
 			BlockReason:            up.BlockReason,

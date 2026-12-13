@@ -58,6 +58,7 @@ export function isLegacyCameraOnlyTask(task: TaskView): boolean {
 export const LinearPath: React.FC = () => {
   const { profile, refreshProfile, session } = useSession()
   const [tasks, setTasks] = useState<TaskView[]>([])
+  const [catchupTasks, setCatchupTasks] = useState<TaskView[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [activeModalTask, setActiveModalTask] = useState<TaskView | null>(null)
@@ -78,6 +79,7 @@ export const LinearPath: React.FC = () => {
       // Race guard: ignore stale response
       if (reqId !== requestIdRef.current) return
       setTasks(data.tasks || [])
+      setCatchupTasks(data.catchup_tasks || [])
       setEarningLocked(Boolean(data.earning_locked))
       setWalletCapReached(Boolean(data.wallet_cap_reached))
       setWalletBalanceCap(data.wallet_balance_cap ?? null)
@@ -101,6 +103,7 @@ export const LinearPath: React.FC = () => {
   // Clear stale tasks immediately when user switches
   useEffect(() => {
     setTasks([])
+    setCatchupTasks([])
     setEarningLocked(false)
     setWalletCapReached(false)
     setWalletBalanceCap(null)
@@ -387,13 +390,14 @@ export const LinearPath: React.FC = () => {
               : 'Koin masuk otomatis setelah selesai. Besaran Koin mengikuti target dan batas periode yang berlaku.'}
           </p>
 
-          {/* Primary CTA Button */}
+          {/* Primary CTA Button — Cap Continuity: NEVER disable task submission when earningLocked */}
           <button
+            type="button"
+            data-testid="hero-task-cta"
             onClick={() => handleTaskClick(stats.nextTask!)}
-            disabled={earningLocked}
-            className="w-full mt-4 py-3.5 px-4 rounded-2xl bg-gradient-to-r from-accent-magic to-sky-600 hover:from-accent-magic/90 hover:to-sky-600/90 text-white font-black text-sm shadow-md shadow-accent-magic/25 hover:shadow-lg hover:shadow-accent-magic/35 active:scale-[0.98] transition-all flex items-center justify-center gap-2 min-h-[46px] disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full mt-4 py-3.5 px-4 rounded-2xl bg-gradient-to-r from-accent-magic to-sky-600 hover:from-accent-magic/90 hover:to-sky-600/90 text-white font-black text-sm shadow-md shadow-accent-magic/25 hover:shadow-lg hover:shadow-accent-magic/35 active:scale-[0.98] transition-all flex items-center justify-center gap-2 min-h-[46px]"
           >
-            <span>{earningLocked ? 'Batas Koin Tercapai' : stats.completed === 0 ? 'Mulai Tugas' : 'Lanjutkan Tugas'}</span>
+            <span>{earningLocked ? 'Kerjakan untuk EXP' : stats.completed === 0 ? 'Mulai Tugas' : 'Lanjutkan Tugas'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
 
@@ -797,6 +801,122 @@ export const LinearPath: React.FC = () => {
                       : isRejected
                       ? 'Revisi'
                       : 'Terkunci'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 5b. Same-Month Catch-Up Tasks ("Misi Susulan Bulan Ini") */}
+      {catchupTasks.length > 0 && !error && (
+        <div data-testid="catchup-tasks-section" className="flex flex-col gap-2.5 mt-2">
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-2">
+              <span className="text-sm">📅</span>
+              <h3 className="text-xs font-extrabold tracking-wider uppercase text-text-primary">
+                Misi Susulan Bulan Ini
+              </h3>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                {catchupTasks.length} Tersedia
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {catchupTasks.map((task) => {
+              const isPending = task.status === 'PENDING'
+              const isLocked = task.status === 'LOCKED' || task.is_locked
+              const isRejected = task.status === 'REJECTED'
+
+              // PENDING catch-up tasks are strictly non-submittable read-only cards
+              if (isPending) {
+                return (
+                  <div
+                    key={task.id}
+                    data-testid={`catchup-pending-card-${task.id}`}
+                    className="w-full text-left p-3.5 rounded-2xl border bg-amber-500/[0.06] border-amber-500/30 flex items-center gap-3 min-h-[64px]"
+                  >
+                    <span className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 font-extrabold text-sm bg-accent-gold text-white shadow-sm shadow-amber-500/20">
+                      <Clock className="w-5 h-5" />
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <span className="flex items-center gap-1.5 flex-wrap text-[11px] font-bold text-text-secondary">
+                        <span>{task.active_date}</span>
+                        <span>•</span>
+                        <span>Langkah #{task.step_order}</span>
+                      </span>
+                      <span className="text-sm font-extrabold leading-snug block truncate mt-0.5 text-text-primary">
+                        {task.title}
+                      </span>
+                      <span className="block text-[11px] text-amber-700 dark:text-amber-300 mt-1">
+                        Menunggu Verifikasi Admin — sudah dikumpulkan, tidak perlu kirim ulang
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-black px-3 py-1.5 rounded-xl shrink-0 whitespace-nowrap bg-accent-gold/15 text-amber-700 dark:text-amber-300 border border-accent-gold/25">
+                      Menunggu Verifikasi Admin
+                    </span>
+                  </div>
+                )
+              }
+
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  data-testid={`catchup-task-btn-${task.id}`}
+                  onClick={() => handleTaskClick(task)}
+                  disabled={isLocked}
+                  className={`w-full text-left p-3.5 rounded-2xl border transition-all duration-200 flex items-center gap-3 min-h-[64px] ${
+                    isRejected
+                      ? 'bg-red-500/[0.04] border-red-500/20 hover:border-red-500/35'
+                      : isLocked
+                        ? 'bg-surface/60 border-border-subtle opacity-65 cursor-not-allowed'
+                        : 'bg-surface border-accent-magic/30 shadow-sm hover:shadow-md hover:border-accent-magic hover:bg-surface-elevated'
+                  }`}
+                >
+                  <span
+                    className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 font-extrabold text-sm shadow-sm ${
+                      isLocked
+                        ? 'bg-surface-elevated text-text-secondary/70 border border-border-subtle'
+                        : isRejected
+                          ? 'bg-status-error text-white'
+                          : 'bg-accent-magic text-white'
+                    }`}
+                  >
+                    {isLocked ? <Lock className="w-4 h-4" /> : isRejected ? <AlertTriangle className="w-4 h-4" /> : getTaskIcon(task)}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="flex items-center gap-1.5 flex-wrap text-[11px] font-bold text-text-secondary">
+                      <span>{task.active_date}</span>
+                      <span>•</span>
+                      <span>Langkah #{task.step_order}</span>
+                      {(earningLocked || task.earning_locked) && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-600 border border-amber-500/20">
+                          Hanya EXP
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-sm font-extrabold leading-snug block truncate mt-0.5 text-text-primary">
+                      {task.title}
+                    </span>
+                    <span className="text-xs text-text-secondary line-clamp-1 mt-0.5">
+                      {(earningLocked || task.earning_locked)
+                        ? `Bobot +${task.reward_xp} Bintang (Koin 0 • Cap Tercapai)`
+                        : `Bobot +${task.reward_coins} Koin • +${task.reward_xp} Bintang`}
+                    </span>
+                  </span>
+                  <span
+                    className={`text-[11px] font-black px-3 py-1.5 rounded-xl shrink-0 whitespace-nowrap ${
+                      isLocked
+                        ? 'bg-surface-elevated text-text-secondary border border-border-subtle'
+                        : isRejected
+                          ? 'bg-status-error/15 text-status-error border border-status-error/25'
+                          : 'bg-accent-magic text-white'
+                    }`}
+                  >
+                    {isLocked ? 'Terkunci' : isRejected ? 'Revisi' : 'Kejar Misi'}
                   </span>
                 </button>
               )

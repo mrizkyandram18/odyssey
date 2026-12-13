@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
 import { MemberList } from './MemberList'
 import { adminMembersApi } from '../../../../shared/lib/api'
 
@@ -209,5 +209,58 @@ describe('MemberList Display & Unicode Regression', () => {
     })
 
     expect(screen.getAllByText(/Dinonaktifkan \(Rp0\)/).length).toBeGreaterThan(0)
+  })
+
+  it('renders CARRIED_FORWARD confirmation action and per-user earning opportunity badge', async () => {
+    vi.mocked(adminMembersApi.updateMember).mockResolvedValue({} as any)
+    const carryMember = {
+      uid: 'usr_carry',
+      family_id: 'fam_1',
+      explorer_name: 'Citra',
+      username: 'citra',
+      role: 'MEMBER',
+      is_active: true,
+      income_status: 'CONFIGURED',
+      level: 2,
+      xp: 200,
+      coins: 500,
+      monthly_earning_cap: 4000,
+      base_earning_cap: 4000,
+      effective_earning_cap: 4000,
+      earned_this_period: 1000,
+      reserved_this_period: 200,
+      remaining_allowance: 2800,
+      cap_source: 'CARRIED_FORWARD',
+      cap_period: '2026-12',
+      cap_confirmed_for_period: false,
+      inherited_from_period: '2026-11',
+      eligible_task_reward_total: 2500,
+      open_task_reward_total: 1500,
+      projected_achievable_this_month: 2700,
+      schedule_gap: 1300,
+      projected_gap: 1300,
+      opportunity_status: 'SHORTFALL',
+      created_at: new Date().toISOString(),
+    }
+
+    vi.mocked(adminMembersApi.getMembers).mockResolvedValue(paged([carryMember]))
+    render(<MemberList />)
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Citra').length).toBeGreaterThan(0)
+    })
+
+    expect(screen.getByTestId('opportunity-usr_carry')).toHaveTextContent(/Kurang Misi \(-1\.300\)/)
+    const confirmBtn = screen.getByTestId('confirm-cap-usr_carry')
+    fireEvent.click(confirmBtn)
+    await waitFor(() => {
+      expect(adminMembersApi.updateMember).toHaveBeenCalledWith(
+        'usr_carry',
+        expect.objectContaining({
+          income_status: 'CONFIGURED',
+          monthly_earning_cap: 4000,
+        })
+      )
+    })
   })
 })

@@ -1,6 +1,6 @@
 import React from 'react'
 import { Users, UserPlus, Coins, Edit3, Trash2, ChevronLeft, ChevronRight, RefreshCw, Shield, Sparkles, Calendar, Clock } from 'lucide-react'
-import { useAdminMembers } from '../../hooks/useAdminMembers'
+import { useAdminMembers, getNextYearMonth } from '../../hooks/useAdminMembers'
 import { CreateMemberModal } from './CreateMemberModal'
 import { EditMemberModal } from './EditMemberModal'
 import { Avatar } from '../../../../shared/components/atoms/Avatar'
@@ -91,13 +91,48 @@ function StatusBadge({ member }: { member: any }) {
   )
 }
 
+function OpportunityBadge({ status, gap }: { status?: string; gap?: number }) {
+  if (!status || status === 'UNCONFIGURED') return null
+  switch (status) {
+    case 'SUFFICIENT':
+      return (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-status-success/10 text-status-success border border-status-success/20 text-[10px] font-bold">
+          Suplai Cukup
+        </span>
+      )
+    case 'CAP_REACHED':
+      return (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 text-[10px] font-bold">
+          Batas Penuh
+        </span>
+      )
+    case 'GRANULARITY_BLOCKED':
+      return (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-bold">
+          Terganjal Task Manual (-{(gap ?? 0).toLocaleString('id-ID')})
+        </span>
+      )
+    case 'SHORTFALL':
+      return (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-status-error/10 text-status-error border border-status-error/20 text-[10px] font-bold">
+          Kurang Misi (-{(gap ?? 0).toLocaleString('id-ID')})
+        </span>
+      )
+    default:
+      return null
+  }
+}
+
 export interface MemberListProps {
   controller?: ReturnType<typeof useAdminMembers>
 }
 
 export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
   const defaultController = useAdminMembers({ enabled: !controller })
+  const ctrl: any = controller || defaultController
   const {
+    selectedPeriod,
+    setSelectedPeriod,
     members,
     pagination,
     isFetching,
@@ -117,11 +152,27 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
     openEditModal,
     closeEditModal,
     handleSaveEditMember,
+    handleConfirmSameCap,
     handleBlock,
     handleUnblock,
     handleDelete,
     processingId,
-  } = controller || defaultController
+  } = ctrl
+
+  const curPeriodDefault = React.useMemo(() => {
+    try {
+      const dStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
+      const [y, m] = dStr.split('-').map((v) => parseInt(v, 10))
+      if (y >= 2024 && m >= 1 && m <= 12) return { year: y, month: m }
+    } catch {
+      // ignore
+    }
+    const now = new Date()
+    return { year: now.getFullYear(), month: now.getMonth() + 1 }
+  }, [])
+  const nextPeriodOption = React.useMemo(() => getNextYearMonth(curPeriodDefault), [curPeriodDefault])
+  const formatPeriodLabel = (p: { year: number; month: number }) =>
+    `${p.year}-${String(p.month).padStart(2, '0')}`
 
   const confirmAndBlock = (member: any) => {
     const defaultReason = 'Tidak memenuhi target minimal bulanan'
@@ -164,14 +215,42 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
             Pantau status keaktifan anggota, perolehan koin bulanan, dan kelola hak akses akun.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-accent-magic px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-110 active:scale-[0.98] cursor-pointer"
-        >
-          <UserPlus className="h-4 w-4" aria-hidden="true" />
-          <span>Tambah Anggota</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {selectedPeriod && setSelectedPeriod && (
+            <div className="inline-flex rounded-xl border border-border-subtle bg-surface-elevated p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setSelectedPeriod(curPeriodDefault)}
+                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                  selectedPeriod.year === curPeriodDefault.year && selectedPeriod.month === curPeriodDefault.month
+                    ? 'bg-accent-magic text-white'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                Bulan Ini ({formatPeriodLabel(curPeriodDefault)})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPeriod(nextPeriodOption)}
+                className={`px-2.5 py-1.5 rounded-lg transition cursor-pointer ${
+                  selectedPeriod.year === nextPeriodOption.year && selectedPeriod.month === nextPeriodOption.month
+                    ? 'bg-accent-magic text-white'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                Bulan Depan ({formatPeriodLabel(nextPeriodOption)})
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-accent-magic px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-110 active:scale-[0.98] cursor-pointer"
+          >
+            <UserPlus className="h-4 w-4" aria-hidden="true" />
+            <span>Tambah Anggota</span>
+          </button>
+        </div>
       </div>
 
       {members.length === 0 && !isFetching ? (
@@ -202,11 +281,13 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle/50">
-                  {members.map((member) => {
+                  {members.map((member: any) => {
                     const last = formatLastTask(member)
                     const earned = member.earned_this_period ?? 0
+                    const reserved = member.reserved_this_period ?? 0
                     // Effective cap is what the backend enforces (strictly authorized cap, no level bonus inflation).
                     const capVal = member.effective_earning_cap ?? member.monthly_earning_cap ?? 0
+                    const needsConfirm = member.cap_source === 'CARRIED_FORWARD' && !member.cap_confirmed_for_period && !isAdminRole(member.role)
                     return (
                       <tr key={member.uid} className="transition-colors hover:bg-surface-elevated/40">
                         <td className="px-4 py-3">
@@ -269,6 +350,16 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                             <div className="space-y-1">
                               <span className="text-xs font-bold text-zinc-500">Dinonaktifkan (Rp0)</span>
                               <p className="text-[10px] text-text-secondary">Earning koin dinonaktifkan</p>
+                              {needsConfirm && handleConfirmSameCap && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmSameCap(member)}
+                                  disabled={processingId === member.uid}
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer"
+                                >
+                                  Diwarisi{member.inherited_from_period ? ` (${member.inherited_from_period})` : ''} • Konfirmasi
+                                </button>
+                              )}
                             </div>
                           ) : member.income_status === 'NOT_CONFIGURED' ? (
                             <div className="space-y-1">
@@ -276,11 +367,14 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                               <p className="text-[10px] text-text-secondary">Atur target di Edit Anggota</p>
                             </div>
                           ) : (
-                            <div className="space-y-1.5 max-w-[210px]">
+                            <div className="space-y-1.5 max-w-[235px]">
                               {(() => {
                                 const baseTarget = member.monthly_coin_target ?? member.base_earning_cap ?? 3320
                                 const effectiveTarget = capVal > 0 ? capVal : baseTarget
-                                const pace = calculateTargetPace(earned, effectiveTarget)
+                                const pace = calculateTargetPace(earned, effectiveTarget, new Date(), {
+                                  eligibleSupply: member.eligible_task_reward_total,
+                                  reserved,
+                                })
                                 return (
                                   <>
                                     <div className="flex items-center justify-between text-[11px]">
@@ -313,6 +407,47 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                                         <span className="font-bold text-status-warning">🔒 Penuh</span>
                                       )}
                                     </div>
+                                    {(needsConfirm || member.cap_confirmed_for_period) && (
+                                      <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                        {needsConfirm && handleConfirmSameCap ? (
+                                          <button
+                                            type="button"
+                                            data-testid={`confirm-cap-${member.uid}`}
+                                            onClick={() => handleConfirmSameCap(member)}
+                                            disabled={processingId === member.uid}
+                                            className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold hover:bg-amber-500/25 cursor-pointer"
+                                          >
+                                            Diwarisi{member.inherited_from_period ? ` ${member.inherited_from_period}` : ''} • Konfirmasi Limit Sama
+                                          </button>
+                                        ) : member.cap_confirmed_for_period ? (
+                                          <span className="px-1.5 py-0.5 rounded-md bg-status-success/10 text-status-success border border-status-success/20 font-semibold">
+                                            ✓ Dikonfirmasi ({member.cap_period})
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    )}
+                                    {member.opportunity_status && (
+                                      <div data-testid={`opportunity-${member.uid}`} className="pt-1 border-t border-border-subtle/50 text-[10px] text-text-secondary space-y-0.5">
+                                        <div className="flex items-center justify-between gap-1">
+                                          <span>Suplai / Terbuka / Proyeksi:</span>
+                                          <strong className="font-mono text-text-primary">
+                                            {(member.eligible_task_reward_total ?? 0).toLocaleString('id-ID')} / {(member.open_task_reward_total ?? 0).toLocaleString('id-ID')} / {(member.projected_achievable_this_month ?? earned).toLocaleString('id-ID')}
+                                          </strong>
+                                        </div>
+                                        {reserved > 0 && (
+                                          <div className="flex items-center justify-between">
+                                            <span>Reservasi Pending Bulan Ini:</span>
+                                            <span className="font-mono">{reserved.toLocaleString('id-ID')} koin</span>
+                                          </div>
+                                        )}
+                                        <div className="flex items-center justify-end">
+                                          <OpportunityBadge
+                                            status={member.opportunity_status}
+                                            gap={member.opportunity_status === 'GRANULARITY_BLOCKED' ? member.projected_gap : member.schedule_gap}
+                                          />
+                                        </div>
+                                      </div>
+                                    )}
                                     {member.wallet_balance_cap != null && member.wallet_balance_cap > 0 && (
                                       <div
                                         data-testid={`wallet-hardcap-${member.uid}`}
@@ -413,11 +548,12 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
 
           {/* Mobile cards */}
           <div className="space-y-3 lg:hidden">
-            {members.map((member) => {
+            {members.map((member: any) => {
               const badge = getStatusConfig(member)
               const last = formatLastTask(member)
               // Effective cap is what the backend enforces (strictly authorized cap, no level bonus inflation).
               const capVal = member.effective_earning_cap ?? member.monthly_earning_cap ?? 0
+              const needsConfirmMobile = member.cap_source === 'CARRIED_FORWARD' && !member.cap_confirmed_for_period && !isAdminRole(member.role)
               return (
                 <div key={member.uid} className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
                   <div className="flex items-start justify-between gap-3">
@@ -534,7 +670,10 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                           const baseTarget = member.monthly_coin_target ?? member.base_earning_cap ?? 3320
                           const effectiveTarget = capVal > 0 ? capVal : baseTarget
                           const earned = member.earned_this_period ?? 0
-                          const pace = calculateTargetPace(earned, effectiveTarget)
+                          const pace = calculateTargetPace(earned, effectiveTarget, new Date(), {
+                            eligibleSupply: member.eligible_task_reward_total,
+                            reserved: member.reserved_this_period,
+                          })
                           return (
                             <>
                               <p className="mt-1 font-mono text-xs font-bold text-zinc-900">
@@ -557,6 +696,15 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                                   <span>Batas: {capVal > 0 ? `${capVal.toLocaleString('id-ID')} koin` : 'Rp0'}</span>
                                 )}
                               </p>
+                              {needsConfirmMobile && handleConfirmSameCap && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmSameCap(member)}
+                                  className="mt-1 text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300"
+                                >
+                                  Konfirmasi Limit ({member.cap_period})
+                                </button>
+                              )}
                             </>
                           )
                         })()
