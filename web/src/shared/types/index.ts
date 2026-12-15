@@ -221,6 +221,8 @@ export type OpportunityStatus =
   | 'GRANULARITY_BLOCKED'
   | 'SHORTFALL'
 
+export type EndorsementConsent = 'PENDING' | 'OPTED_IN' | 'OPTED_OUT'
+
 export interface MemberView {
   uid: string
   family_id: string
@@ -264,6 +266,8 @@ export interface MemberView {
   blocked_at?: string | null
   blocked_by?: string | null
   block_reason?: string | null
+  endorsement_consent?: EndorsementConsent
+  endorsement_consent_updated_at?: string | null
   current_cycle_start?: string
   current_cycle_end?: string
   last_completed_at?: string | null
@@ -367,6 +371,8 @@ export interface BatchDuplicateResponse {
 export interface TodayTasksResponse {
   tasks: TaskView[]
   catchup_tasks?: TaskView[]
+  endorsement_consent?: EndorsementConsent
+  has_endorsement_tasks?: boolean
   earning_locked: boolean
   earning_cap: number
   earned: number

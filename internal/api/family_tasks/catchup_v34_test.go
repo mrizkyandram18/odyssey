@@ -13,8 +13,9 @@ import (
 )
 
 type v34MockClient struct {
-	getFunc func(ctx context.Context, table, params string) ([]byte, error)
-	rpcFunc func(ctx context.Context, fnName string, payload any) ([]byte, error)
+	getFunc    func(ctx context.Context, table, params string) ([]byte, error)
+	mutateFunc func(ctx context.Context, method, table string, payload any, params string) ([]byte, error)
+	rpcFunc    func(ctx context.Context, fnName string, payload any) ([]byte, error)
 }
 
 func (m *v34MockClient) Get(ctx context.Context, table, params string) ([]byte, error) {
@@ -24,6 +25,9 @@ func (m *v34MockClient) Get(ctx context.Context, table, params string) ([]byte, 
 	return []byte("[]"), nil
 }
 func (m *v34MockClient) Mutate(ctx context.Context, method, table string, payload any, params string) ([]byte, error) {
+	if m.mutateFunc != nil {
+		return m.mutateFunc(ctx, method, table, payload, params)
+	}
 	return []byte("{}"), nil
 }
 func (m *v34MockClient) MutateAtomic(ctx context.Context, method, table string, payload any, params string, prefer string) ([]byte, error) {
@@ -173,5 +177,137 @@ func TestHandleSubmit_RejectsPreviousMonthAndFutureDates(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for active_date=%s, got %d: %s", badDate, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestHandleGetToday_EndorsementConsentFiltering(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	now := time.Now().In(loc)
+	todayStr := now.Format("2006-01-02")
+
+	buildClient := func(consent string) *v34MockClient {
+		return &v34MockClient{
+			getFunc: func(ctx context.Context, table, params string) ([]byte, error) {
+				switch table {
+				case "odyssey_user_profiles":
+					return json.Marshal([]map[string]any{{
+						"uid": "u1", "family_id": "fam-1", "role": "MEMBER", "is_active": true,
+						"income_status": "CONFIGURED", "monthly_earning_cap": 3200,
+						"endorsement_consent": consent,
+						"created_at":          "2026-09-01T00:00:00Z",
+					}})
+				case "odyssey_tasks":
+					return json.Marshal([]map[string]any{
+						{
+							"id": 10, "family_id": "fam-1", "title": "Normal Task", "task_type": "VIDEO",
+							"evaluation_type": "AUTO", "step_order": 1, "active_date": todayStr,
+							"reward_coins": 50, "reward_xp": 100, "is_active": true, "target_scope": "ALL",
+							"config": map[string]any{},
+						},
+						{
+							"id": 20, "family_id": "fam-1", "title": "Deodorant Endorse", "task_type": "PHOTO_UPLOAD",
+							"evaluation_type": "ADMIN_REVIEW", "step_order": 2, "active_date": todayStr,
+							"reward_coins": 100, "reward_xp": 100, "is_active": true, "target_scope": "ALL",
+							"config": map[string]any{"is_endorsement": true, "endorsement_label": "FreshShield"},
+						},
+					})
+				}
+				return []byte("[]"), nil
+			},
+		}
+	}
+
+	// OPTED_OUT must hide endorsement tasks while keeping regular tasks and has_endorsement_tasks=true
+	apiOut := NewAPI(buildClient("OPTED_OUT"))
+	req := httptest.NewRequest(http.MethodGet, "/api/tasks/today", nil)
+	req = req.WithContext(auth.ContextWithClaims(req.Context(), &auth.SessionClaims{UID: "u1", FamilyID: "fam-1", Role: "MEMBER"}))
+	rec := httptest.NewRecorder()
+	apiOut.HandleGetToday(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var outResp struct {
+		Tasks               []TaskView `json:"tasks"`
+		EndorsementConsent  string     `json:"endorsement_consent"`
+		HasEndorsementTasks bool       `json:"has_endorsement_tasks"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &outResp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if outResp.EndorsementConsent != "OPTED_OUT" || !outResp.HasEndorsementTasks {
+		t.Fatalf("unexpected consent/has_endorsement_tasks: %+v", outResp)
+	}
+	if len(outResp.Tasks) != 1 || outResp.Tasks[0].ID != 10 {
+		t.Fatalf("expected only normal task ID=10 when OPTED_OUT, got %+v", outResp.Tasks)
+	}
+
+	// OPTED_IN must include endorsement tasks
+	apiIn := NewAPI(buildClient("OPTED_IN"))
+	rec2 := httptest.NewRecorder()
+	apiIn.HandleGetToday(rec2, req)
+	var inResp struct {
+		Tasks []TaskView `json:"tasks"`
+	}
+	_ = json.Unmarshal(rec2.Body.Bytes(), &inResp)
+	if len(inResp.Tasks) != 2 {
+		t.Fatalf("expected 2 tasks when OPTED_IN, got %d", len(inResp.Tasks))
+	}
+}
+
+func TestHandleSetEndorsementConsent_AndSubmitEnforcement(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	todayStr := time.Now().In(loc).Format("2006-01-02")
+
+	var savedConsent string
+	client := &v34MockClient{
+		mutateFunc: func(ctx context.Context, method, table string, payload any, params string) ([]byte, error) {
+			if table == "odyssey_user_profiles" {
+				if m, ok := payload.(map[string]any); ok {
+					savedConsent, _ = m["endorsement_consent"].(string)
+				}
+			}
+			return []byte("{}"), nil
+		},
+		getFunc: func(ctx context.Context, table, params string) ([]byte, error) {
+			if table == "odyssey_tasks" {
+				return json.Marshal([]TaskRecord{{
+					ID: 797, FamilyID: "fam-1", Title: "Endorse", TaskType: "PHOTO_UPLOAD",
+					EvaluationType: "ADMIN_REVIEW", ActiveDate: todayStr, RewardCoins: 100, IsActive: true, TargetScope: "ALL",
+					Config: map[string]any{"is_endorsement": true},
+				}})
+			}
+			if table == "odyssey_user_profiles" {
+				return json.Marshal([]map[string]any{{"endorsement_consent": savedConsent}})
+			}
+			return []byte("[]"), nil
+		},
+	}
+
+	api := NewAPI(client)
+
+	// Invalid consent rejected
+	badReq := httptest.NewRequest(http.MethodPost, "/api/tasks/endorsement-consent", strings.NewReader(`{"consent":"MAYBE"}`))
+	badReq = badReq.WithContext(auth.ContextWithClaims(badReq.Context(), &auth.SessionClaims{UID: "u1", FamilyID: "fam-1", Role: "MEMBER"}))
+	badRec := httptest.NewRecorder()
+	api.Handler(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid consent, got %d", badRec.Code)
+	}
+
+	// Valid OPTED_OUT saved and blocks submission with 403
+	outReq := httptest.NewRequest(http.MethodPost, "/api/tasks/endorsement-consent", strings.NewReader(`{"consent":"OPTED_OUT"}`))
+	outReq = outReq.WithContext(auth.ContextWithClaims(outReq.Context(), &auth.SessionClaims{UID: "u1", FamilyID: "fam-1", Role: "MEMBER"}))
+	outRec := httptest.NewRecorder()
+	api.Handler(outRec, outReq)
+	if outRec.Code != http.StatusOK || savedConsent != "OPTED_OUT" {
+		t.Fatalf("expected 200 and saved OPTED_OUT, got %d saved=%q", outRec.Code, savedConsent)
+	}
+
+	subReq := httptest.NewRequest(http.MethodPost, "/api/tasks/797/submit", strings.NewReader(`{"submission_type":"MANUAL_VERIFY","payload":{"file_url":"https://example.com/a.jpg"}}`))
+	subReq = subReq.WithContext(auth.ContextWithClaims(subReq.Context(), &auth.SessionClaims{UID: "u1", FamilyID: "fam-1", Role: "MEMBER"}))
+	subRec := httptest.NewRecorder()
+	api.HandleSubmit(subRec, subReq)
+	if subRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when submitting endorsement task after OPTED_OUT, got %d: %s", subRec.Code, subRec.Body.String())
 	}
 }

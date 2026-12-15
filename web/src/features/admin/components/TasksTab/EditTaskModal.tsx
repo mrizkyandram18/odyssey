@@ -29,6 +29,8 @@ export interface EditTaskFormState {
   game_target_score: number
   game_max_moves: number
   game_scenario_json: string
+  is_endorsement: boolean
+  endorsement_label: string
   config: Record<string, any>
 }
 
@@ -478,6 +480,46 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
             <div className="space-y-1">
               <label className="text-xs font-bold text-text-secondary">Reward XP</label>
               <input type="number" min={0} value={form.reward_xp} onChange={(e) => setForm({ ...form, reward_xp: Number(e.target.value) })} className="w-full p-2.5 rounded-xl bg-surface border border-border-subtle text-xs font-mono" />
+            </div>
+
+            {/* Label Endorsement (Configurable per task) */}
+            <div className="p-3.5 rounded-2xl bg-surface-elevated border border-border-subtle space-y-2.5">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="edit-task-endorsement-toggle"
+                  checked={Boolean(form.is_endorsement)}
+                  onChange={(e) =>
+                    setForm({ ...form, is_endorsement: e.target.checked })
+                  }
+                  className="mt-0.5 rounded border-border-subtle text-accent-magic focus:ring-accent-magic"
+                />
+                <span className="space-y-0.5">
+                  <span className="block text-xs font-bold text-text-primary">
+                    Tandai sebagai Tugas Endorsement
+                  </span>
+                  <span className="block text-[11px] text-text-secondary leading-relaxed">
+                    Menampilkan badge Endorsement pada tugas agar anggota tahu ini adalah kolaborasi produk.
+                  </span>
+                </span>
+              </label>
+
+              {form.is_endorsement && (
+                <div className="space-y-1 pt-1">
+                  <label htmlFor="edit-endorsement-label" className="text-[11px] font-bold text-text-secondary">
+                    Nama Brand / Produk (opsional)
+                  </label>
+                  <input
+                    id="edit-endorsement-label"
+                    data-testid="edit-task-endorsement-label"
+                    type="text"
+                    value={form.endorsement_label}
+                    onChange={(e) => setForm({ ...form, endorsement_label: e.target.value })}
+                    placeholder="Contoh: FreshShield Deodorant"
+                    className="w-full p-2.5 rounded-xl bg-surface border border-border-subtle text-xs text-text-primary focus:outline-none focus:border-accent-magic"
+                  />
+                </div>
+              )}
             </div>
 
             <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl p-2.5">Perubahan konfigurasi hanya berlaku untuk submission berikutnya dan tidak mengubah reward/submission yang sudah ada.</p>

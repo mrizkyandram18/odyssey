@@ -88,6 +88,8 @@ type MemberView struct {
 	BlockedAt                     *time.Time               `json:"blocked_at,omitempty"`
 	BlockedBy                     *string                  `json:"blocked_by,omitempty"`
 	BlockReason                   *string                  `json:"block_reason,omitempty"`
+	EndorsementConsent            string                   `json:"endorsement_consent"`
+	EndorsementConsentUpdatedAt   *time.Time               `json:"endorsement_consent_updated_at,omitempty"`
 	CurrentCycleStart             string                   `json:"current_cycle_start,omitempty"`
 	CurrentCycleEnd               string                   `json:"current_cycle_end,omitempty"`
 	LastCompletedAt               *time.Time               `json:"last_completed_at,omitempty"`
@@ -1077,25 +1079,27 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type ProfRow struct {
-		UID               string     `json:"uid"`
-		Username          string     `json:"username"`
-		FamilyID          string     `json:"family_id"`
-		ExplorerName      string     `json:"explorer_name"`
-		Role              string     `json:"role"`
-		IsActive          bool       `json:"is_active"`
-		IncomeStatus      string     `json:"income_status"`
-		Level             int        `json:"level"`
-		XP                int64      `json:"xp"`
-		Coins             int64      `json:"coins"`
-		MonthlyCoinTarget *int       `json:"monthly_coin_target"`
-		MonthlyEarningCap *int       `json:"monthly_earning_cap"`
-		WalletBalanceCap  *int       `json:"wallet_balance_cap"`
-		BlockedAt         *time.Time `json:"blocked_at"`
-		BlockedBy         *string    `json:"blocked_by"`
-		BlockReason       *string    `json:"block_reason"`
-		AvatarFrame       string     `json:"avatar_frame"`
-		AvatarEffect      string     `json:"equipped_explorer_effect"`
-		CreatedAt         time.Time  `json:"created_at"`
+		UID                         string     `json:"uid"`
+		Username                    string     `json:"username"`
+		FamilyID                    string     `json:"family_id"`
+		ExplorerName                string     `json:"explorer_name"`
+		Role                        string     `json:"role"`
+		IsActive                    bool       `json:"is_active"`
+		IncomeStatus                string     `json:"income_status"`
+		Level                       int        `json:"level"`
+		XP                          int64      `json:"xp"`
+		Coins                       int64      `json:"coins"`
+		MonthlyCoinTarget           *int       `json:"monthly_coin_target"`
+		MonthlyEarningCap           *int       `json:"monthly_earning_cap"`
+		WalletBalanceCap            *int       `json:"wallet_balance_cap"`
+		BlockedAt                   *time.Time `json:"blocked_at"`
+		BlockedBy                   *string    `json:"blocked_by"`
+		BlockReason                 *string    `json:"block_reason"`
+		EndorsementConsent          string     `json:"endorsement_consent"`
+		EndorsementConsentUpdatedAt *time.Time `json:"endorsement_consent_updated_at"`
+		AvatarFrame                 string     `json:"avatar_frame"`
+		AvatarEffect                string     `json:"equipped_explorer_effect"`
+		CreatedAt                   time.Time  `json:"created_at"`
 	}
 	var profs []ProfRow
 	_ = json.Unmarshal(profRaw, &profs)
@@ -1298,8 +1302,22 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 		if !p.CreatedAt.IsZero() {
 			joinDateStr = p.CreatedAt.In(loc).Format("2006-01-02")
 		}
+		memberEndorsementConsent := p.EndorsementConsent
+		if memberEndorsementConsent == "" {
+			memberEndorsementConsent = "PENDING"
+		}
+		eligibleMonthTasks := monthTasks
+		if memberEndorsementConsent == "OPTED_OUT" {
+			eligibleMonthTasks = make([]opportunityTask, 0, len(monthTasks))
+			for _, mt := range monthTasks {
+				if isEndorsement, _ := mt.Config["is_endorsement"].(bool); isEndorsement {
+					continue
+				}
+				eligibleMonthTasks = append(eligibleMonthTasks, mt)
+			}
+		}
 		opp := computePerUserOpportunity(
-			p.UID, p.Role, incomeStatus, effCap, earned, reservedThisPeriod, joinDateStr, monthTasks, subStatusByUserTask[p.UID],
+			p.UID, p.Role, incomeStatus, effCap, earned, reservedThisPeriod, joinDateStr, eligibleMonthTasks, subStatusByUserTask[p.UID],
 		)
 
 		items[i] = MemberView{
@@ -1345,6 +1363,8 @@ func (a *API) HandleListMembers(w http.ResponseWriter, r *http.Request) {
 			BlockedAt:                     p.BlockedAt,
 			BlockedBy:                     p.BlockedBy,
 			BlockReason:                   p.BlockReason,
+			EndorsementConsent:            memberEndorsementConsent,
+			EndorsementConsentUpdatedAt:   p.EndorsementConsentUpdatedAt,
 			CurrentCycleStart:             tr.CurrentCycleStart,
 			CurrentCycleEnd:               tr.CurrentCycleEnd,
 			LastCompletedAt:               tr.LastCompletedAt,

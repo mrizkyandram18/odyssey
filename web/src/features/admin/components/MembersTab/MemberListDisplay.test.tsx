@@ -263,4 +263,62 @@ describe('MemberList Display & Unicode Regression', () => {
       )
     })
   })
+
+  it('renders per-member endorsement consent status badges for admin visibility', async () => {
+    const members = [
+      {
+        uid: 'usr_in',
+        family_id: 'fam_1',
+        explorer_name: 'Opted In Member',
+        username: 'opt_in',
+        role: 'MEMBER',
+        is_active: true,
+        income_status: 'CONFIGURED',
+        endorsement_consent: 'OPTED_IN',
+        level: 1,
+        xp: 0,
+        coins: 0,
+        created_at: new Date().toISOString(),
+      },
+      {
+        uid: 'usr_out',
+        family_id: 'fam_1',
+        explorer_name: 'Opted Out Member',
+        username: 'opt_out',
+        role: 'MEMBER',
+        is_active: true,
+        income_status: 'CONFIGURED',
+        endorsement_consent: 'OPTED_OUT',
+        level: 1,
+        xp: 0,
+        coins: 0,
+        created_at: new Date().toISOString(),
+      },
+      {
+        uid: 'usr_pend',
+        family_id: 'fam_1',
+        explorer_name: 'Pending Member',
+        username: 'pend_m',
+        role: 'MEMBER',
+        is_active: true,
+        income_status: 'CONFIGURED',
+        endorsement_consent: 'PENDING',
+        level: 1,
+        xp: 0,
+        coins: 0,
+        created_at: new Date().toISOString(),
+      },
+    ]
+
+    vi.mocked(adminMembersApi.getMembers).mockResolvedValue(paged(members))
+    render(<MemberList />)
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Opted In Member').length).toBeGreaterThan(0)
+    })
+
+    expect(screen.getAllByTestId('member-endorsement-status-usr_in')[0]).toHaveTextContent('Endorsement: Setuju')
+    expect(screen.getAllByTestId('member-endorsement-status-usr_out')[0]).toHaveTextContent('Endorsement: Tidak Setuju')
+    expect(screen.getAllByTestId('member-endorsement-status-usr_pend')[0]).toHaveTextContent('Endorsement: Belum Pilih')
+  })
 })

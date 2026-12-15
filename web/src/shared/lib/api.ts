@@ -162,6 +162,11 @@ export const profileApi = {
 
 export const tasksApi = {
   getToday: () => apiClient.get<TodayTasksResponse>('/api/tasks/today'),
+  setEndorsementConsent: (consent: 'OPTED_IN' | 'OPTED_OUT') =>
+    apiClient.post<{ endorsement_consent: 'OPTED_IN' | 'OPTED_OUT'; endorsement_consent_updated_at?: string }>(
+      '/api/tasks/endorsement-consent',
+      { consent }
+    ),
   submit: (taskId: number, data: { submission_type?: string; answers?: Record<string, any>; payload?: Record<string, any> }) =>
     apiClient.post<SubmitTaskResponse>(`/api/tasks/${taskId}/submit`, data),
 }

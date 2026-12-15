@@ -35,6 +35,8 @@ export interface NewTaskFormState {
   game_max_moves: number
   /** Raw JSON for decision/finance scenario. When non-empty, parsed as config.scenario (MINI_GAME). */
   game_scenario_json: string
+  is_endorsement: boolean
+  endorsement_label: string
 }
 
 const getInitialNewTask = (date: string): NewTaskFormState => ({
@@ -74,6 +76,8 @@ const getInitialNewTask = (date: string): NewTaskFormState => ({
   game_target_score: 500,
   game_max_moves: 20,
   game_scenario_json: '',
+  is_endorsement: false,
+  endorsement_label: '',
 })
 
 const getLocalTodayString = (): string =>
@@ -129,6 +133,8 @@ export function useAdminTasks() {
     game_target_score: number
     game_max_moves: number
     game_scenario_json: string
+    is_endorsement: boolean
+    endorsement_label: string
     config: Record<string, any>
   }>({
     title: '',
@@ -156,6 +162,8 @@ export function useAdminTasks() {
     game_target_score: 500,
     game_max_moves: 20,
     game_scenario_json: '',
+    is_endorsement: false,
+    endorsement_label: '',
     config: {},
   })
   const [isSavingTask, setIsSavingTask] = useState(false)
@@ -399,6 +407,8 @@ export function useAdminTasks() {
       game_target_score: (cfg.target_score as number) || 500,
       game_max_moves: (cfg.max_moves as number) || 20,
       game_scenario_json: cfg.scenario ? JSON.stringify({ scenario: cfg.scenario }, null, 2) : '',
+      is_endorsement: Boolean(cfg.is_endorsement),
+      endorsement_label: typeof cfg.endorsement_label === 'string' ? cfg.endorsement_label : '',
       config: cfg,
     })
   }

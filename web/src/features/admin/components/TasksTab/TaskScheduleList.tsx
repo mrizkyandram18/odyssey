@@ -248,6 +248,17 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
                     <h4 className="font-heading font-bold text-text-primary text-xs sm:text-sm truncate">
                       {task.title}
                     </h4>
+                    {Boolean((task.config as Record<string, any> | undefined)?.is_endorsement) && (
+                      <span
+                        data-testid={`admin-endorsement-badge-${task.id}`}
+                        className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-300 border border-fuchsia-500/25"
+                      >
+                        Endorsement
+                        {(task.config as Record<string, any> | undefined)?.endorsement_label
+                          ? ` • ${(task.config as Record<string, any>).endorsement_label}`
+                          : ''}
+                      </span>
+                    )}
                     {task.target_scope === 'USER' && (
                       <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-accent-magic/15 text-accent-magic border border-accent-magic/20">
                         Personal:{' '}

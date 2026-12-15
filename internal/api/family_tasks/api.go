@@ -376,11 +376,12 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	uid := claims.UID
 	familyID := claims.FamilyID
 
-	// 0. Fetch user profile for active check, join-date backlog guard & wallet cap
+	// 0. Fetch user profile for active check, join-date backlog guard, wallet cap, & endorsement consent
 	var userJoinDateStr string
 	var walletBalanceCap *int
 	var walletBalance int64
 	var isMemberRole bool
+	endorsementConsent := "PENDING"
 	profRaw, err := a.client.Get(ctx, "odyssey_user_profiles", fmt.Sprintf("uid=eq.%s", uid))
 	if err == nil && len(profRaw) > 0 {
 		var profs []db.UserProfile
@@ -393,6 +394,9 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 			isMemberRole = (profs[0].Role == "MEMBER")
 			if isMemberRole && profs[0].WalletBalanceCap != nil && *profs[0].WalletBalanceCap > 0 {
 				walletBalanceCap = profs[0].WalletBalanceCap
+			}
+			if profs[0].EndorsementConsent != "" {
+				endorsementConsent = profs[0].EndorsementConsent
 			}
 			tzName := fetchSystemTimezone(ctx, a.client)
 			loc, err := time.LoadLocation(tzName)
@@ -443,6 +447,7 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Split today tasks vs same-month catch-up tasks with family, USER scope, & join-date filtering
+	hasEndorsementTasks := false
 	dbTaskList := make([]TaskRecord, 0, len(rawTaskList))
 	cuFiltered := make([]TaskRecord, 0, len(rawTaskList))
 	for _, t := range rawTaskList {
@@ -454,6 +459,13 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 		}
 		if userJoinDateStr != "" && t.ActiveDate != "" && t.ActiveDate < userJoinDateStr {
 			continue
+		}
+		isEndorsement := isEndorsementConfig(t.Config)
+		if isEndorsement {
+			hasEndorsementTasks = true
+			if endorsementConsent == "OPTED_OUT" {
+				continue
+			}
 		}
 		if t.ActiveDate == "" || t.ActiveDate == todayStr {
 			dbTaskList = append(dbTaskList, t)
@@ -567,6 +579,8 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	shared.WriteJSON(w, http.StatusOK, map[string]any{
 		"tasks":                  taskViews,
 		"catchup_tasks":          catchupViews,
+		"endorsement_consent":    endorsementConsent,
+		"has_endorsement_tasks":  hasEndorsementTasks,
 		"earning_locked":         earningLocked,
 		"earning_cap":            cap,
 		"earned":                 earned,
@@ -654,6 +668,19 @@ func (a *API) HandleSubmit(w http.ResponseWriter, r *http.Request) {
 	if targetTask.TargetScope == "USER" && targetTask.TargetUserUID != uid {
 		shared.WriteJSONError(w, "access denied: task is assigned to another user", http.StatusForbidden)
 		return
+	}
+
+	// Endorsement consent check: user must explicitly opt in before submitting endorsement tasks
+	if isEndorsementConfig(targetTask.Config) {
+		consent := getEndorsementConsent(ctx, a.client, uid)
+		if consent == "OPTED_OUT" {
+			shared.WriteJSONError(w, "Kamu memilih tidak mengikuti tugas endorsement", http.StatusForbidden)
+			return
+		}
+		if consent != "OPTED_IN" {
+			shared.WriteJSONError(w, "Harap konfirmasi persetujuan tugas endorsement terlebih dahulu", http.StatusForbidden)
+			return
+		}
 	}
 
 	// Same-month catch-up & active window check
@@ -946,6 +973,19 @@ func (a *API) HandleGetTask(w http.ResponseWriter, r *http.Request, taskID int64
 		return
 	}
 
+	// Endorsement consent check: user must explicitly opt in before submitting endorsement tasks
+	if isEndorsementConfig(targetTask.Config) {
+		consent := getEndorsementConsent(ctx, a.client, uid)
+		if consent == "OPTED_OUT" {
+			shared.WriteJSONError(w, "Kamu memilih tidak mengikuti tugas endorsement", http.StatusForbidden)
+			return
+		}
+		if consent != "OPTED_IN" {
+			shared.WriteJSONError(w, "Harap konfirmasi persetujuan tugas endorsement terlebih dahulu", http.StatusForbidden)
+			return
+		}
+	}
+
 	// Same-month catch-up & active window check
 	if targetTask.ActiveDate != "" {
 		tzName := fetchSystemTimezone(ctx, a.client)
@@ -1026,10 +1066,96 @@ func (a *API) HandleGetTask(w http.ResponseWriter, r *http.Request, taskID int64
 	shared.WriteJSON(w, http.StatusOK, view)
 }
 
+func isEndorsementConfig(cfg any) bool {
+	if cfg == nil {
+		return false
+	}
+	switch v := cfg.(type) {
+	case map[string]any:
+		flag, _ := v["is_endorsement"].(bool)
+		return flag
+	case json.RawMessage:
+		if len(v) == 0 {
+			return false
+		}
+		var m map[string]any
+		if err := json.Unmarshal(v, &m); err == nil {
+			flag, _ := m["is_endorsement"].(bool)
+			return flag
+		}
+	case string:
+		if strings.TrimSpace(v) == "" {
+			return false
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(v), &m); err == nil {
+			flag, _ := m["is_endorsement"].(bool)
+			return flag
+		}
+	}
+	return false
+}
+
+func getEndorsementConsent(ctx context.Context, client db.SupabaseClient, uid string) string {
+	raw, err := client.Get(ctx, "odyssey_user_profiles", fmt.Sprintf("uid=eq.%s&select=endorsement_consent", uid))
+	if err != nil || len(raw) == 0 {
+		return "PENDING"
+	}
+	var rows []struct {
+		EndorsementConsent string `json:"endorsement_consent"`
+	}
+	if err := json.Unmarshal(raw, &rows); err == nil && len(rows) > 0 && rows[0].EndorsementConsent != "" {
+		return rows[0].EndorsementConsent
+	}
+	return "PENDING"
+}
+
+func (a *API) HandleSetEndorsementConsent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	claims, ok := auth.ClaimsFromContext(ctx)
+	if !ok || claims == nil {
+		shared.WriteUnauthorized(w)
+		return
+	}
+	uid := claims.UID
+
+	var req struct {
+		Consent string `json:"consent"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		shared.WriteJSONError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	consent := strings.ToUpper(strings.TrimSpace(req.Consent))
+	if consent != "OPTED_IN" && consent != "OPTED_OUT" {
+		shared.WriteJSONError(w, "consent harus OPTED_IN atau OPTED_OUT", http.StatusBadRequest)
+		return
+	}
+
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	patch := map[string]any{
+		"endorsement_consent":            consent,
+		"endorsement_consent_updated_at": nowStr,
+	}
+	if _, err := a.client.Mutate(ctx, http.MethodPatch, "odyssey_user_profiles", patch, fmt.Sprintf("uid=eq.%s", uid)); err != nil {
+		shared.WriteJSONError(w, "gagal menyimpan persetujuan endorsement: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	shared.WriteJSON(w, http.StatusOK, map[string]any{
+		"endorsement_consent":            consent,
+		"endorsement_consent_updated_at": nowStr,
+	})
+}
+
 func (a *API) Handler(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	if r.Method == http.MethodGet && path == "/api/tasks/today" {
 		a.HandleGetToday(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && path == "/api/tasks/endorsement-consent" {
+		a.HandleSetEndorsementConsent(w, r)
 		return
 	}
 	if r.Method == http.MethodPost && path == "/api/tasks/upload" {

@@ -91,6 +91,34 @@ function StatusBadge({ member }: { member: any }) {
   )
 }
 
+function EndorsementConsentBadge({ member }: { member: any }) {
+  if (isAdminRole(member.role)) return null
+  const consent = member.endorsement_consent || 'PENDING'
+  const cfg =
+    consent === 'OPTED_IN'
+      ? {
+          label: 'Endorsement: Setuju',
+          cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        }
+      : consent === 'OPTED_OUT'
+        ? {
+            label: 'Endorsement: Tidak Setuju',
+            cls: 'bg-rose-50 text-rose-700 border-rose-200',
+          }
+        : {
+            label: 'Endorsement: Belum Pilih',
+            cls: 'bg-zinc-100 text-zinc-600 border-zinc-200',
+          }
+  return (
+    <span
+      data-testid={`member-endorsement-status-${member.uid}`}
+      className={`inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${cfg.cls}`}
+    >
+      {cfg.label}
+    </span>
+  )
+}
+
 function OpportunityBadge({ status, gap }: { status?: string; gap?: number }) {
   if (!status || status === 'UNCONFIGURED') return null
   switch (status) {
@@ -330,6 +358,7 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                         <td className="px-3 py-3">
                           <div className="flex flex-col gap-1">
                             <StatusBadge member={member} />
+                            <EndorsementConsentBadge member={member} />
                             {!member.is_active && member.block_reason ? (
                               <span className="max-w-[140px] truncate text-[10px] text-text-secondary" title={member.block_reason}>
                                 {member.block_reason}
@@ -576,6 +605,7 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                         >
                           {badge.label}
                         </span>
+                        <EndorsementConsentBadge member={member} />
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
