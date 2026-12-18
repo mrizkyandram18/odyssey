@@ -149,12 +149,11 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
                   </p>
                 )}
 
-                {/* Hidden native camera input */}
+                {/* Hidden file/gallery + camera input (camera_only tasks use LiveCameraCaptureModal) */}
                 <input
                   ref={cameraInputRef}
                   type="file"
                   accept="image/*"
-                  capture="environment"
                   className="hidden"
                   disabled={uploading || compressing}
                   onChange={handleCapture}
@@ -175,12 +174,12 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
                     </div>
                     <div>
                       <p className="font-heading font-bold text-text-primary text-base">
-                        {isRevision ? 'Ambil Foto Ulang' : 'Buka Kamera HP'}
+                        {isRevision ? 'Ganti Foto Bukti' : 'Upload Foto / Buka Kamera'}
                       </p>
                       <p className="text-xs text-text-secondary mt-1">
                         {isRevision
-                          ? 'Ketuk untuk mengambil foto perbaikan langsung'
-                          : 'Ketuk untuk mengambil foto bukti langsung'}
+                          ? 'Ketuk untuk memilih foto perbaikan dari galeri atau kamera'
+                          : 'Ketuk untuk pilih foto dari galeri atau kamera'}
                       </p>
                     </div>
                   </div>
@@ -204,7 +203,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
                         className="inline-flex items-center gap-1.5 text-xs text-accent-magic font-bold hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Ambil Ulang Foto</span>
+                        <span>Ganti Foto</span>
                       </button>
                     </div>
                   </div>

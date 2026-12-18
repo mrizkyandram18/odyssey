@@ -6,8 +6,25 @@ export interface UseAdminMembersOptions {
   enabled?: boolean
 }
 
+function getCurrentJakartaYearMonth(): { year: number; month: number } {
+  try {
+    const dStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
+    const [y, m] = dStr.split('-').map((v) => parseInt(v, 10))
+    if (y >= 2024 && m >= 1 && m <= 12) return { year: y, month: m }
+  } catch {
+    // fallback below
+  }
+  const now = new Date()
+  return { year: now.getFullYear(), month: now.getMonth() + 1 }
+}
+
+export function getNextYearMonth(base: { year: number; month: number }): { year: number; month: number } {
+  return base.month === 12 ? { year: base.year + 1, month: 1 } : { year: base.year, month: base.month + 1 }
+}
+
 export function useAdminMembers(options?: UseAdminMembersOptions) {
   const enabled = options?.enabled ?? true
+  const [selectedPeriod, setSelectedPeriod] = useState<{ year: number; month: number }>(() => getCurrentJakartaYearMonth())
   const [members, setMembers] = useState<MemberView[]>([])
   const [pagination, setPagination] = useState<PaginationMeta>({ page: 1, limit: 50, total: 0, has_next: false })
   const [isFetching, setIsFetching] = useState(false)
@@ -53,11 +70,16 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
   })
   const [isSavingEdit, setIsSavingEdit] = useState(false)
 
-  const fetchMembers = useCallback(async (page = 1) => {
+  const fetchMembers = useCallback(async (page = 1, period = selectedPeriod) => {
     setIsFetching(true)
     setError(null)
     try {
-      const res: any = await adminMembersApi.getMembers({ page, limit: 50 })
+      const res: any = await adminMembersApi.getMembers({
+        page,
+        limit: 50,
+        year: period.year,
+        month: period.month,
+      })
       const items: MemberView[] = Array.isArray(res) ? res : res?.items || []
       const pag: PaginationMeta = Array.isArray(res)
         ? { page, limit: 50, total: items.length, has_next: false }
@@ -69,20 +91,20 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
     } finally {
       setIsFetching(false)
     }
-  }, [])
+  }, [selectedPeriod])
 
   useEffect(() => {
     if (enabled) {
-      fetchMembers(1)
+      fetchMembers(1, selectedPeriod)
     }
-  }, [fetchMembers, enabled])
+  }, [fetchMembers, enabled, selectedPeriod])
 
   // Refetch on window focus / reconnect to avoid stale earning cap / active state
   useEffect(() => {
     if (!enabled) return
-    const onFocus = () => fetchMembers(pagination.page)
-    const onOnline = () => fetchMembers(pagination.page)
-    const onVisible = () => { if (document.visibilityState === 'visible') fetchMembers(pagination.page) }
+    const onFocus = () => fetchMembers(pagination.page, selectedPeriod)
+    const onOnline = () => fetchMembers(pagination.page, selectedPeriod)
+    const onVisible = () => { if (document.visibilityState === 'visible') fetchMembers(pagination.page, selectedPeriod) }
     window.addEventListener('focus', onFocus)
     window.addEventListener('online', onOnline)
     document.addEventListener('visibilitychange', onVisible)
@@ -91,7 +113,7 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
       window.removeEventListener('online', onOnline)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [fetchMembers, pagination.page, enabled])
+  }, [fetchMembers, pagination.page, selectedPeriod, enabled])
 
   const openCreateModal = () => {
     setNewMember({
@@ -229,6 +251,8 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
         is_active: editMemberForm.is_active,
         income_status: editMemberForm.income_status,
         reason: editMemberForm.reason.trim() || undefined,
+        period_year: selectedPeriod.year,
+        period_month: selectedPeriod.month,
         reset_device: editMemberForm.reset_device ? true : undefined,
         // NULL = inherit: omit the key so the stored NULL survives the save.
         ...(editTarget !== null ? { monthly_coin_target: editTarget } : {}),
@@ -297,6 +321,26 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
     }
   }
 
+  const handleConfirmSameCap = async (member: MemberView) => {
+    setProcessingId(member.uid)
+    try {
+      const status = member.income_status || 'CONFIGURED'
+      const cap = status === 'CONFIGURED' ? (member.monthly_earning_cap ?? member.base_earning_cap ?? 0) : 0
+      await adminMembersApi.updateMember(member.uid, {
+        period_year: selectedPeriod.year,
+        period_month: selectedPeriod.month,
+        income_status: status,
+        monthly_earning_cap: cap,
+        reason: `Konfirmasi batas periode ${selectedPeriod.year}-${String(selectedPeriod.month).padStart(2, '0')}`,
+      })
+      await fetchMembers(pagination.page, selectedPeriod)
+    } catch (err: any) {
+      alert(`Gagal mengonfirmasi batas bulanan: ${err?.message || 'Terjadi kesalahan'}`)
+    } finally {
+      setProcessingId(null)
+    }
+  }
+
   const handleDelete = async (member: MemberView) => {
     if (!confirm(`Hapus anggota "${member.explorer_name}" (@${member.username})?\n\nAkses login akan dicabut dan anggota dinonaktifkan. Riwayat submission, klaim, dan koin tetap tersimpan.`)) return
     setProcessingId(member.uid)
@@ -311,6 +355,8 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
   }
 
   return {
+    selectedPeriod,
+    setSelectedPeriod,
     members,
     pagination,
     isFetching,
@@ -331,6 +377,7 @@ export function useAdminMembers(options?: UseAdminMembersOptions) {
     openEditModal,
     closeEditModal,
     handleSaveEditMember,
+    handleConfirmSameCap,
     handleToggleActive,
     handleBlock,
     handleUnblock,

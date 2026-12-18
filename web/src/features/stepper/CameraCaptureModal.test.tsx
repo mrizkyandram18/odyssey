@@ -65,6 +65,7 @@ describe('CameraCaptureModal photo explanation note', () => {
     )
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     expect(input).not.toBeNull()
+    expect(input.getAttribute('capture')).toBeNull()
     fireEvent.change(input, { target: { files: [file] } })
     await waitFor(() => expect(screen.getByAltText('Preview Foto')).toBeInTheDocument())
 
@@ -129,7 +130,7 @@ describe('CameraCaptureModal photo explanation note', () => {
 
     // F-POST-01: In-flight state disables file input and retake button
     expect(input).toBeDisabled()
-    const retakeBtn = screen.getByRole('button', { name: /Ambil Ulang Foto/i })
+    const retakeBtn = screen.getByRole('button', { name: /Ganti Foto/i })
     expect(retakeBtn).toBeDisabled()
 
     // Clicking retake while in-flight must not reset lock

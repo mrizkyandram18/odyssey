@@ -1,10 +1,10 @@
 import React, { useState } from 'react'
-import { Calendar, Plus, FileText, Edit3, Copy, Trash2, RefreshCw, GripVertical } from 'lucide-react'
+import { Calendar, Plus, FileText, Edit3, Copy, Trash2, RefreshCw, GripVertical, CalendarPlus, CheckCircle2, X } from 'lucide-react'
 import { useAdminTasks } from '../../hooks/useAdminTasks'
 import { TaskTypeBadge } from '../shared/TaskTypeBadge'
 import { CreateTaskModal } from './CreateTaskModal'
 import { EditTaskModal } from './EditTaskModal'
-import type { MemberView } from '../../../../shared/types'
+import type { MemberView, TaskView, BatchDuplicateResponse } from '../../../../shared/types'
 
 interface TaskScheduleListProps {
   members?: MemberView[]
@@ -13,10 +13,12 @@ interface TaskScheduleListProps {
 export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = [] }) => {
   const {
     tasks,
+    missingDatesToToday = [],
     selectedDate,
     setSelectedDate,
     isFetching,
     error,
+    isBatchDuplicating,
     fetchTasks,
     isCreateModalOpen,
     newTask,
@@ -26,6 +28,7 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
     closeCreateModal,
     handleCreateTask,
     handleDuplicateTask,
+    handleBatchDuplicateTask,
     handleDeleteTask,
     editingTask,
     editTaskForm,
@@ -40,6 +43,36 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
 
   const [draggedId, setDraggedId] = useState<number | null>(null)
   const [dragOverId, setDragOverId] = useState<number | null>(null)
+  const [batchTask, setBatchTask] = useState<TaskView | null>(null)
+  const [batchSelectedDates, setBatchSelectedDates] = useState<string[]>([])
+  const [batchKeepTitle, setBatchKeepTitle] = useState(true)
+  const [batchSkipNonEmpty, setBatchSkipNonEmpty] = useState(true)
+  const [batchResult, setBatchResult] = useState<BatchDuplicateResponse | null>(null)
+
+  const openBatchModal = (task: TaskView) => {
+    setBatchTask(task)
+    setBatchSelectedDates(missingDatesToToday.slice(0, 14))
+    setBatchKeepTitle(true)
+    setBatchSkipNonEmpty(true)
+    setBatchResult(null)
+  }
+
+  const toggleBatchDate = (d: string) => {
+    setBatchSelectedDates((prev) =>
+      prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort()
+    )
+  }
+
+  const submitBatchDuplicate = async () => {
+    if (!batchTask || batchSelectedDates.length === 0 || !handleBatchDuplicateTask) return
+    const res = await handleBatchDuplicateTask(batchTask.id, batchSelectedDates, {
+      keepTitle: batchKeepTitle,
+      skipNonEmptyDates: batchSkipNonEmpty,
+    })
+    if (res) {
+      setBatchResult(res)
+    }
+  }
 
   const handleDragStart = (e: React.DragEvent, id: number) => {
     if (isReordering) {
@@ -133,6 +166,40 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
         </button>
       </div>
 
+      {/* Missing Dates Coverage Strip */}
+      {missingDatesToToday.length > 0 && (
+        <div
+          data-testid="missing-dates-strip"
+          className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+        >
+          <div className="space-y-0.5">
+            <p className="font-bold text-amber-800 dark:text-amber-300">
+              ⚠️ {missingDatesToToday.length} tanggal bulan ini belum memiliki misi
+            </p>
+            <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+              Member bisa mengejar misi bulan ini jika admin membuat misi susulan atau menduplikasi template ke tanggal kosong.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {missingDatesToToday.slice(0, 6).map((d: string) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setSelectedDate(d)}
+                className="px-2 py-1 rounded-lg bg-surface border border-amber-500/30 text-[10px] font-mono font-bold text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 cursor-pointer"
+              >
+                {d.slice(8)}/{d.slice(5, 7)}
+              </button>
+            ))}
+            {missingDatesToToday.length > 6 && (
+              <span className="px-2 py-1 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                +{missingDatesToToday.length - 6} lagi
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Tasks List */}
       {tasks.length === 0 && !isFetching ? (
         <div className="py-12 text-center bg-surface rounded-2xl border border-border-subtle space-y-2 p-6">
@@ -181,6 +248,17 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
                     <h4 className="font-heading font-bold text-text-primary text-xs sm:text-sm truncate">
                       {task.title}
                     </h4>
+                    {Boolean((task.config as Record<string, any> | undefined)?.is_endorsement) && (
+                      <span
+                        data-testid={`admin-endorsement-badge-${task.id}`}
+                        className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-300 border border-fuchsia-500/25"
+                      >
+                        Endorsement
+                        {(task.config as Record<string, any> | undefined)?.endorsement_label
+                          ? ` • ${(task.config as Record<string, any>).endorsement_label}`
+                          : ''}
+                      </span>
+                    )}
                     {task.target_scope === 'USER' && (
                       <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-accent-magic/15 text-accent-magic border border-accent-magic/20">
                         Personal:{' '}
@@ -215,6 +293,16 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
 
                   <button
                     type="button"
+                    onClick={() => openBatchModal(task)}
+                    aria-label={`Duplikasi ke tanggal kosong ${task.title}`}
+                    title="Duplikasi ke Tanggal Kosong"
+                    className="p-1.5 rounded-lg bg-surface border border-border-subtle text-emerald-600 hover:bg-emerald-500/10 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <CalendarPlus className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleDuplicateTask(task.id)}
                     aria-label={`Duplikasi tugas ${task.title}`}
                     title="Duplikasi Tugas"
@@ -236,6 +324,122 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Batch Duplicate to Empty Dates Modal */}
+      {batchTask && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl bg-surface border border-border-subtle p-5 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-text-primary flex items-center gap-1.5">
+                  <CalendarPlus className="w-4 h-4 text-accent-magic" />
+                  Duplikasi ke Tanggal Susulan
+                </h4>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  Sumber: <strong>{batchTask.title}</strong> (+{batchTask.reward_coins} koin)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBatchTask(null)}
+                aria-label="Tutup modal duplikasi"
+                className="p-1 rounded-lg hover:bg-surface-elevated text-text-secondary cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-text-primary">Pilih Tanggal Target ({batchSelectedDates.length} dipilih):</span>
+                {missingDatesToToday.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setBatchSelectedDates(missingDatesToToday.slice(0, 31))}
+                    className="text-[11px] font-bold text-accent-magic hover:underline cursor-pointer"
+                  >
+                    Pilih Semua Tanggal Kosong ({missingDatesToToday.length})
+                  </button>
+                )}
+              </div>
+              {missingDatesToToday.length > 0 ? (
+                <div className="grid grid-cols-4 gap-1.5 max-h-44 overflow-y-auto p-2 rounded-xl bg-surface-elevated border border-border-subtle">
+                  {missingDatesToToday.map((d: string) => {
+                    const checked = batchSelectedDates.includes(d)
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => toggleBatchDate(d)}
+                        className={`px-2 py-1.5 rounded-lg text-[11px] font-mono font-bold border transition cursor-pointer ${
+                          checked
+                            ? 'bg-accent-magic text-white border-accent-magic'
+                            : 'bg-surface text-text-secondary border-border-subtle hover:text-text-primary'
+                        }`}
+                      >
+                        {d.slice(5)}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-text-secondary">
+                  Semua tanggal sampai hari ini sudah memiliki tugas. Tambah manual jika ingin menambahkan step ekstra.
+                </p>
+              )}
+
+              <div className="space-y-1.5 pt-1 text-xs">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={batchSkipNonEmpty}
+                    onChange={(e) => setBatchSkipNonEmpty(e.target.checked)}
+                  />
+                  <span>Lewati tanggal yang sudah memiliki tugas aktif (skip)</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={batchKeepTitle}
+                    onChange={(e) => setBatchKeepTitle(e.target.checked)}
+                  />
+                  <span>Pertahankan judul asli (tanpa akhiran &quot;(Susulan)&quot;)</span>
+                </label>
+              </div>
+            </div>
+
+            {batchResult && (
+              <div className="p-3 rounded-xl bg-status-success/10 border border-status-success/30 text-xs space-y-1">
+                <p className="font-bold text-status-success flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>
+                    Dibuat: {batchResult.created_count} • Dilewati: {batchResult.skipped_count}
+                    {batchResult.replayed ? ' (Idempotent Replay)' : ''}
+                  </span>
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-subtle">
+              <button
+                type="button"
+                onClick={() => setBatchTask(null)}
+                className="px-3 py-2 rounded-xl border border-border-subtle text-xs font-bold text-text-secondary hover:bg-surface-elevated cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={submitBatchDuplicate}
+                disabled={isBatchDuplicating || batchSelectedDates.length === 0}
+                className="px-4 py-2 rounded-xl bg-accent-magic text-white text-xs font-bold hover:brightness-110 disabled:opacity-50 cursor-pointer"
+              >
+                {isBatchDuplicating ? 'Menduplikasi...' : `Salin ke ${batchSelectedDates.length} Tanggal`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

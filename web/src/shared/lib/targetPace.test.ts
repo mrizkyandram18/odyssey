@@ -38,4 +38,11 @@ describe('calculateTargetPace', () => {
     expect(res.status).toBe('ON_TRACK')
     expect(res.label).toContain('Sesuai Target')
   })
+
+  it('returns ON_TRACK with waiting message when admin task supply is still below target', () => {
+    // Even late in month (day 25), if eligibleSupply < target, delay is admin supply shortfall.
+    const res = calculateTargetPace(500, 3500, new Date(2026, 8, 25), { eligibleSupply: 2000 })
+    expect(res.status).toBe('ON_TRACK')
+    expect(res.label).toContain('Menunggu Suplai Tugas')
+  })
 })
