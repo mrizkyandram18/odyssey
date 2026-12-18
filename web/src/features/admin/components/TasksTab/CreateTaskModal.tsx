@@ -666,10 +666,10 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
                       <label className="text-[11px] text-text-secondary">Target Skor Minimum:</label>
                       <input
                         type="number"
-                        min={100}
+                        min={0}
                         value={newTask.game_target_score}
                         onChange={(e) =>
-                          setNewTask({ ...newTask, game_target_score: Number(e.target.value) || 500 })
+                          setNewTask({ ...newTask, game_target_score: Number(e.target.value) || 0 })
                         }
                         className="p-2 rounded-xl bg-surface border border-border-subtle text-xs text-text-primary w-full font-mono"
                       />
