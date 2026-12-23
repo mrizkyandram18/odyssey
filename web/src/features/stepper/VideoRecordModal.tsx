@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Video, RefreshCw, X, CheckCircle2, AlertCircle, Clock, ArrowRight, Square, Circle, SwitchCamera } from 'lucide-react'
+import { Video, RefreshCw, X, CheckCircle2, AlertCircle, Clock, ArrowRight, Square, Circle, SwitchCamera, Maximize2, Minimize2 } from 'lucide-react'
 import type { TaskView } from '../../shared/types'
 import { tasksApi } from '../../shared/lib/api'
 import { uploadTaskProof } from '../../shared/lib/compress'
@@ -84,6 +84,7 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   const [isSupported] = useState(() => typeof navigator !== 'undefined' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia))
   const [recorderSupported] = useState(() => typeof MediaRecorder !== 'undefined')
   const [isCameraOpen, setIsCameraOpen] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState(true)
   const [isRequesting, setIsRequesting] = useState(false)
   const [isRecording, setIsRecording] = useState(false)
   const [countdown, setCountdown] = useState<number | null>(null)
@@ -132,7 +133,7 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
       if (video.srcObject !== streamRef.current) video.srcObject = streamRef.current
       safePlay(video)
     }
-  }, [isCameraOpen, previewUrl])
+  }, [isCameraOpen, previewUrl, isFullscreen])
 
   const handleOpenCamera = async () => {
     if (!isSupported) {
@@ -154,6 +155,7 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
         audio: true,
       })
       streamRef.current = stream
+      setIsFullscreen(true)
       setIsCameraOpen(true)
     } catch (err: any) {
       const name = err?.name || ''
@@ -489,22 +491,160 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
                         <Video className="w-5 h-5" />
                         {isRequesting ? 'Membuka Kamera...' : isRevision ? 'Rekam Video Ulang' : 'Buka Kamera'}
                       </button>
+                    ) : isFullscreen ? (
+                      <div
+                        data-testid="camera-fullscreen-container"
+                        className="fixed inset-0 z-[60] bg-black flex flex-col"
+                      >
+                        {/* Top overlay bar */}
+                        <div className="absolute top-0 inset-x-0 z-20 p-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 to-transparent">
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isRecording || countdown !== null}
+                              onClick={() => { stopStream(); setIsCameraOpen(false) }}
+                              className="px-3.5 py-2 rounded-full bg-black/65 hover:bg-black/85 disabled:opacity-50 text-white text-xs font-bold backdrop-blur-md border border-white/20 cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                            {isRecording && (
+                              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-red-600/90 text-xs text-white font-bold shadow" data-testid="recording-indicator">
+                                <Circle className="w-2.5 h-2.5 fill-white text-white animate-pulse" />
+                                <span data-testid="recording-timer">{formatTimer(elapsed)} / {formatTimer(maxDuration)}</span>
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid="switch-camera-overlay-button"
+                              onClick={handleSwitchCamera}
+                              disabled={isSwitchingCamera || isRequesting || isRecording || countdown !== null}
+                              className="px-3 py-2 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20 disabled:opacity-50"
+                              title="Putar Kamera (Depan / Belakang)"
+                              aria-label="Putar Kamera"
+                            >
+                              <SwitchCamera className={`w-4 h-4 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+                              <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="toggle-fullscreen-button"
+                              onClick={() => setIsFullscreen(false)}
+                              aria-label="Perkecil Kamera"
+                              title="Perkecil Kamera"
+                              className="w-9 h-9 rounded-full bg-black/65 hover:bg-black/85 text-white backdrop-blur-md flex items-center justify-center border border-white/20 cursor-pointer"
+                            >
+                              <Minimize2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Fullscreen Video Viewfinder */}
+                        <div className="relative flex-1 w-full h-full overflow-hidden">
+                          <video
+                            ref={videoRef}
+                            autoPlay
+                            playsInline
+                            muted
+                            className={`w-full h-full object-cover ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
+                            data-testid="camera-preview"
+                          />
+                          {countdown !== null && (
+                            <div
+                              data-testid="countdown-overlay"
+                              className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/60 backdrop-blur-xs"
+                            >
+                              <div
+                                key={countdown}
+                                data-testid="countdown-number"
+                                className="w-24 h-24 rounded-full bg-accent-magic text-white flex items-center justify-center font-extrabold text-5xl shadow-2xl border-2 border-white/50 animate-pulse"
+                              >
+                                {countdown}
+                              </div>
+                              <p className="mt-3 text-white text-sm font-semibold tracking-wide drop-shadow">
+                                Siap-siap bicara santai...
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Bottom large control bar */}
+                        <div className="absolute bottom-0 inset-x-0 z-20 p-5 pb-7 bg-gradient-to-t from-black/85 via-black/50 to-transparent">
+                          <div className="max-w-md mx-auto flex items-center gap-3">
+                            {countdown !== null ? (
+                              <button
+                                type="button"
+                                data-testid="cancel-countdown-button"
+                                onClick={clearCountdown}
+                                className="w-full py-4 rounded-2xl bg-white/15 backdrop-blur-md border border-white/30 text-white font-bold flex items-center justify-center gap-2 cursor-pointer"
+                              >
+                                <X className="w-5 h-5" /> Batal Mulai ({countdown})
+                              </button>
+                            ) : !isRecording ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid="switch-camera-button"
+                                  onClick={handleSwitchCamera}
+                                  disabled={isSwitchingCamera || isRequesting || isRecording || countdown !== null}
+                                  className="py-4 px-4 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 text-white font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+                                  title="Putar Kamera Depan / Belakang"
+                                  aria-label="Putar Kamera"
+                                >
+                                  <SwitchCamera className={`w-5 h-5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+                                  <span className="text-xs whitespace-nowrap">Putar Kamera</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid="start-recording-button"
+                                  onClick={handleStartRecording}
+                                  className="flex-1 py-4 rounded-2xl bg-red-500 hover:bg-red-600 text-white font-extrabold text-base shadow-lg shadow-red-500/30 flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
+                                >
+                                  <Circle className="w-5 h-5 fill-white" /> Mulai Rekam
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid="stop-recording-button"
+                                onClick={stopRecording}
+                                className="w-full py-4 rounded-2xl bg-white text-red-600 font-extrabold text-base shadow-xl flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
+                              >
+                                <Square className="w-5 h-5 fill-red-600" /> Berhenti ({formatTimer(maxDuration - elapsed)} tersisa)
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     ) : (
                       <div className="space-y-3">
                         <div className="relative aspect-[4/3] w-full max-w-[360px] mx-auto rounded-2xl overflow-hidden border-2 border-accent-magic bg-black">
                           <video ref={videoRef} autoPlay playsInline muted className={`w-full h-full object-cover ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`} data-testid="camera-preview" />
-                          <button
-                            type="button"
-                            data-testid="switch-camera-overlay-button"
-                            onClick={handleSwitchCamera}
-                            disabled={isSwitchingCamera || isRequesting || isRecording || countdown !== null}
-                            className="absolute top-2.5 right-2.5 z-10 px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20"
-                            title="Putar Kamera (Depan / Belakang)"
-                            aria-label="Putar Kamera"
-                          >
-                            <SwitchCamera className={`w-3.5 h-3.5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
-                            <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
-                          </button>
+                          <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid="switch-camera-overlay-button"
+                              onClick={handleSwitchCamera}
+                              disabled={isSwitchingCamera || isRequesting || isRecording || countdown !== null}
+                              className="px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20"
+                              title="Putar Kamera (Depan / Belakang)"
+                              aria-label="Putar Kamera"
+                            >
+                              <SwitchCamera className={`w-3.5 h-3.5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+                              <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="toggle-fullscreen-button"
+                              onClick={() => setIsFullscreen(true)}
+                              aria-label="Layar Penuh"
+                              title="Layar Penuh"
+                              className="w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 text-white backdrop-blur-md flex items-center justify-center border border-white/20 cursor-pointer"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                           {countdown !== null && (
                             <div
                               data-testid="countdown-overlay"

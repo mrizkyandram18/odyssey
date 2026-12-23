@@ -452,4 +452,22 @@ describe('Failure Handling: Clear error displayed without crash', () => {
       expect(tasksApi.submit).toHaveBeenCalledTimes(1)
     })
   })
+
+  it('opens camera in fullscreen by default and allows toggling fullscreen', async () => {
+    const gum = vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] })
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: gum } })
+    renderLiveModal({ config: { camera_only: true } })
+    fireEvent.click(screen.getByTestId('open-camera-button'))
+
+    expect(await screen.findByTestId('camera-fullscreen-container')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('toggle-fullscreen-button'))
+    await waitFor(() => {
+      expect(screen.queryByTestId('camera-fullscreen-container')).toBeNull()
+    })
+    expect(screen.getByTestId('camera-preview')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('toggle-fullscreen-button'))
+    expect(await screen.findByTestId('camera-fullscreen-container')).toBeInTheDocument()
+  })
 })

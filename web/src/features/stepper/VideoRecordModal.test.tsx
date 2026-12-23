@@ -456,5 +456,22 @@ describe('VideoRecordModal', () => {
       // camera still usable for normal recording afterwards
       expect(screen.getByTestId('start-recording-button')).toBeInTheDocument()
     })
+
+    it('opens camera in fullscreen by default and allows toggling fullscreen', async () => {
+      stubCameraWith(async () => okStream())
+      renderModal()
+      await openCameraAndWait()
+
+      expect(screen.getByTestId('camera-fullscreen-container')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('toggle-fullscreen-button'))
+      await waitFor(() => {
+        expect(screen.queryByTestId('camera-fullscreen-container')).toBeNull()
+      })
+      expect(screen.getByTestId('camera-preview')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByTestId('toggle-fullscreen-button'))
+      expect(await screen.findByTestId('camera-fullscreen-container')).toBeInTheDocument()
+    })
   })
 })
