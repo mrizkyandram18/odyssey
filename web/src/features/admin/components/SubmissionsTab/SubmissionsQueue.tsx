@@ -15,6 +15,7 @@ export const SubmissionsQueue: React.FC<SubmissionsQueueProps> = ({ controller }
     submissions,
     pagination,
     pendingTotal,
+    rejectedTotal,
     filter,
     setFilter,
     isFetching,
@@ -142,16 +143,52 @@ export const SubmissionsQueue: React.FC<SubmissionsQueueProps> = ({ controller }
           <button
             type="button"
             onClick={() => setFilter('REJECTED')}
-            className={`px-3 py-1 rounded-lg font-bold text-xs transition-colors whitespace-nowrap cursor-pointer ${
+            className={`px-3 py-1 rounded-lg font-bold text-xs transition-colors whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 ${
               filter === 'REJECTED'
                 ? 'bg-status-error text-white shadow-xs'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
           >
-            Ditolak
+            <span>Ditolak</span>
+            {(rejectedTotal ?? 0) > 0 && (
+              <span
+                data-testid="rejected-filter-count"
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                  filter === 'REJECTED'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-status-error/15 text-status-error'
+                }`}
+              >
+                {rejectedTotal}
+              </span>
+            )}
           </button>
         </div>
       </div>
+
+      {/* Revision tracing banner when rejected submissions are awaiting member resubmission */}
+      {filter !== 'REJECTED' && (rejectedTotal ?? 0) > 0 && (
+        <div
+          data-testid="pending-revisions-strip"
+          className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+        >
+          <div className="space-y-0.5">
+            <p className="font-bold text-amber-800 dark:text-amber-300">
+              🔄 {rejectedTotal} tugas sedang menunggu revisi dari anggota
+            </p>
+            <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+              Tugas revisi tetap muncul di Misi Susulan bulan berjalan pada aplikasi anggota sampai dikirim ulang.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFilter('REJECTED')}
+            className="px-3 py-1.5 rounded-xl bg-surface border border-amber-500/30 font-bold text-[11px] text-amber-800 dark:text-amber-200 hover:bg-amber-500/20 cursor-pointer shrink-0 self-start sm:self-auto"
+          >
+            Lihat Daftar Revisi
+          </button>
+        </div>
+      )}
 
       {/* Queue items */}
       {submissions.length === 0 && !isFetching ? (

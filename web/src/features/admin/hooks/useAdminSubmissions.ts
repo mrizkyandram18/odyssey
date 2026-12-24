@@ -11,6 +11,7 @@ export function useAdminSubmissions(options?: UseAdminSubmissionsOptions) {
   const [submissions, setSubmissions] = useState<PendingSubmissionView[]>([])
   const [pagination, setPagination] = useState<PaginationMeta>({ page: 1, limit: 50, total: 0, has_next: false })
   const [pendingTotal, setPendingTotal] = useState<number | null>(null)
+  const [rejectedTotal, setRejectedTotal] = useState<number | null>(null)
   const [filter, setFilter] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING')
   const [isFetching, setIsFetching] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -45,17 +46,34 @@ export function useAdminSubmissions(options?: UseAdminSubmissionsOptions) {
       // Never derive the global pending count from the current page's rows.
       if (Array.isArray(res)) {
         setPendingTotal(items.filter((s) => s.status === 'PENDING').length)
-      } else if (statusFilter === 'PENDING') {
-        setPendingTotal(pag.total)
+        setRejectedTotal(items.filter((s) => s.status === 'REJECTED').length)
       } else {
-        try {
-          const countRes: any = await adminTasksApi.getSubmissions({ status: 'PENDING', page: 1, limit: 1 })
-          const countTotal: number | undefined = Array.isArray(countRes)
-            ? countRes.filter((s: PendingSubmissionView) => s.status === 'PENDING').length
-            : countRes?.pagination?.total
-          setPendingTotal(typeof countTotal === 'number' ? countTotal : null)
-        } catch {
-          setPendingTotal(null)
+        if (statusFilter === 'PENDING') {
+          setPendingTotal(pag.total)
+        } else {
+          try {
+            const countRes: any = await adminTasksApi.getSubmissions({ status: 'PENDING', page: 1, limit: 1 })
+            const countTotal: number | undefined = Array.isArray(countRes)
+              ? countRes.filter((s: PendingSubmissionView) => s.status === 'PENDING').length
+              : countRes?.pagination?.total
+            setPendingTotal(typeof countTotal === 'number' ? countTotal : null)
+          } catch {
+            setPendingTotal(null)
+          }
+        }
+
+        if (statusFilter === 'REJECTED') {
+          setRejectedTotal(pag.total)
+        } else {
+          try {
+            const rejRes: any = await adminTasksApi.getSubmissions({ status: 'REJECTED', page: 1, limit: 1 })
+            const rejTotal: number | undefined = Array.isArray(rejRes)
+              ? rejRes.filter((s: PendingSubmissionView) => s.status === 'REJECTED').length
+              : rejRes?.pagination?.total
+            setRejectedTotal(typeof rejTotal === 'number' ? rejTotal : null)
+          } catch {
+            setRejectedTotal(null)
+          }
         }
       }
     } catch (err: any) {
@@ -137,6 +155,7 @@ export function useAdminSubmissions(options?: UseAdminSubmissionsOptions) {
     submissions,
     pagination,
     pendingTotal,
+    rejectedTotal,
     filter,
     setFilter,
     isFetching,
