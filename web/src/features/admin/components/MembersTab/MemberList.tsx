@@ -296,16 +296,15 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
           {/* Desktop table */}
           <div className="hidden overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-xs lg:block">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] text-left text-xs">
+              <table className="w-full text-left text-xs">
                 <thead className="bg-surface-elevated/70 border-b border-border-subtle text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Anggota</th>
-                    <th className="px-3 py-3 font-semibold">Role</th>
-                    <th className="px-3 py-3 font-semibold">Aktivitas & Siklus</th>
-                    <th className="px-3 py-3 font-semibold">Status</th>
-                    <th className="px-4 py-3 font-semibold">Target & Perolehan Koin</th>
-                    <th className="px-3 py-3 text-right font-semibold">Saldo & Tingkat</th>
-                    <th className="px-4 py-3 text-right font-semibold">Aksi</th>
+                    <th className="px-3 py-3 font-semibold">Anggota</th>
+                    <th className="px-2.5 py-3 font-semibold">Aktivitas & Siklus</th>
+                    <th className="px-2.5 py-3 font-semibold">Status</th>
+                    <th className="px-3 py-3 font-semibold">Target & Perolehan Koin</th>
+                    <th className="px-2.5 py-3 text-right font-semibold whitespace-nowrap">Saldo & Tingkat</th>
+                    <th className="px-3 py-3 text-right font-semibold">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-subtle/50">
@@ -318,8 +317,8 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                     const needsConfirm = member.cap_source === 'CARRIED_FORWARD' && !member.cap_confirmed_for_period && !isAdminRole(member.role)
                     return (
                       <tr key={member.uid} className="transition-colors hover:bg-surface-elevated/40 align-top">
-                        <td className="px-4 py-3.5 min-w-[165px]">
-                          <div className="flex items-center gap-2.5 min-w-0">
+                        <td className="px-3 py-3 min-w-[140px] max-w-[190px]">
+                          <div className="flex items-start gap-2.5 min-w-0">
                             <Avatar
                               seed={member.avatar_seed || member.uid}
                               frame={member.avatar_frame || 'none'}
@@ -331,13 +330,13 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                               <p className="truncate text-[11px] text-text-secondary" title={`@${member.username}`}>
                                 @{member.username}
                               </p>
+                              <div className="mt-1">
+                                <RoleBadge role={member.role} />
+                              </div>
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-3.5 whitespace-nowrap">
-                          <RoleBadge role={member.role} />
-                        </td>
-                        <td className="px-3 py-3.5 min-w-[155px]">
+                        <td className="px-2.5 py-3 min-w-[125px]">
                           <div className="space-y-0.5">
                             <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-primary">
                               <span className="font-medium whitespace-nowrap">{last.text}</span>
@@ -355,18 +354,18 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-3.5 min-w-[165px]">
+                        <td className="px-2.5 py-3 min-w-[130px]">
                           <div className="flex flex-col gap-1.5">
                             <StatusBadge member={member} />
                             <EndorsementConsentBadge member={member} />
                             {!member.is_active && member.block_reason ? (
-                              <span className="max-w-[165px] truncate text-[10px] text-text-secondary" title={member.block_reason}>
+                              <span className="max-w-[140px] truncate text-[10px] text-text-secondary" title={member.block_reason}>
                                 {member.block_reason}
                               </span>
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 min-w-[260px]">
+                        <td className="px-3 py-3 min-w-[215px]">
                           {isAdminRole(member.role) ? (
                             <div className="space-y-1">
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-text-secondary">
@@ -516,19 +515,19 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                             </div>
                           )}
                         </td>
-                        <td className="px-3 py-3 text-right">
+                        <td className="px-2.5 py-3 text-right whitespace-nowrap">
                           <div className="flex flex-col items-end gap-0.5">
-                            <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-accent-gold">
-                              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-accent-gold whitespace-nowrap">
+                              <Coins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                               {member.coins.toLocaleString('id-ID')}
                             </span>
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-accent-magic">
-                              <Sparkles className="h-3 w-3" aria-hidden="true" />
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-accent-magic whitespace-nowrap">
+                              <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
                               Tingkat {member.level}
                             </span>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-3 py-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"

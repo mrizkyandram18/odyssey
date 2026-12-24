@@ -54,16 +54,21 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
   useEffect(() => {
     let active = true
     if (typeof adminTasksApi?.getSubmissions !== 'function') return
-    adminTasksApi
-      .getSubmissions({ page: 1, limit: 100 })
-      .then((res: any) => {
-        if (!active) return
-        const items: PendingSubmissionView[] = Array.isArray(res) ? res : res?.items || []
-        setSubmissions(items)
-      })
-      .catch(() => {
-        /* ignore in contexts without submission access */
-      })
+    Promise.all([
+      adminTasksApi.getSubmissions({ page: 1, limit: 100 }).catch(() => null),
+      adminTasksApi.getSubmissions({ status: 'REJECTED', page: 1, limit: 50 }).catch(() => null),
+    ]).then(([generalRes, rejectedRes]) => {
+      if (!active) return
+      const toItems = (res: any): PendingSubmissionView[] =>
+        Array.isArray(res) ? res : res?.items || []
+      const byId = new Map<number, PendingSubmissionView>()
+      for (const item of [...toItems(generalRes), ...toItems(rejectedRes)]) {
+        if (item && typeof item.id === 'number') {
+          byId.set(item.id, item)
+        }
+      }
+      setSubmissions(Array.from(byId.values()))
+    })
     return () => {
       active = false
     }
