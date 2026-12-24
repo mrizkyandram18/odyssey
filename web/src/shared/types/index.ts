@@ -480,6 +480,8 @@ export interface PendingSubmissionView {
   task_id: number
   task_title: string
   task_type: TaskType
+  task_is_active?: boolean
+  task_active_date?: string
   user_uid: string
   user_name: string
   submission_type: string

@@ -83,7 +83,9 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
       else if (s.status === 'PENDING') cur.pending += 1
       else if (s.status === 'REJECTED') {
         cur.rejected += 1
-        rejected.push(s)
+        if (s.task_is_active !== false) {
+          rejected.push(s)
+        }
       }
       map.set(s.task_id, cur)
     }
@@ -218,12 +220,21 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
           </p>
           <div className="flex flex-wrap gap-1.5">
             {rejectedList.map((r) => (
-              <span
+              <button
                 key={r.id}
-                className="px-2 py-0.5 rounded-lg bg-surface border border-rose-500/25 text-[11px] text-text-primary"
+                type="button"
+                onClick={() => {
+                  if (r.task_active_date) setSelectedDate(r.task_active_date)
+                }}
+                className="px-2 py-0.5 rounded-lg bg-surface border border-rose-500/25 text-[11px] text-text-primary hover:bg-rose-500/15 transition-colors cursor-pointer text-left"
               >
                 <strong>{r.user_name}:</strong> {r.task_title}
-              </span>
+                {r.task_active_date ? (
+                  <span className="ml-1 text-[10px] font-mono text-rose-700 dark:text-rose-300">
+                    ({r.task_active_date.slice(8)}/{r.task_active_date.slice(5, 7)})
+                  </span>
+                ) : null}
+              </button>
             ))}
           </div>
         </div>

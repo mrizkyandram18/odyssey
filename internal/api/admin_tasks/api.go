@@ -72,6 +72,8 @@ type PendingSubmissionView struct {
 	XPEarned       int            `json:"xp_earned,omitempty"`
 	AdminNotes     *string        `json:"admin_notes,omitempty"`
 	ReviewedAt     *string        `json:"reviewed_at,omitempty"`
+	TaskIsActive   *bool          `json:"task_is_active,omitempty"`
+	TaskActiveDate string         `json:"task_active_date,omitempty"`
 }
 
 func (a *API) requireAdmin(w http.ResponseWriter, r *http.Request) (*auth.SessionClaims, bool) {
@@ -1124,10 +1126,12 @@ func (a *API) HandleListPendingSubmissions(w http.ResponseWriter, r *http.Reques
 		TaskType    string `json:"task_type"`
 		RewardCoins int    `json:"reward_coins"`
 		RewardXP    int    `json:"reward_xp"`
+		IsActive    bool   `json:"is_active"`
+		ActiveDate  string `json:"active_date"`
 	}
 	taskMap := make(map[int64]TaskRow)
 	if len(taskIDStrs) > 0 {
-		taskParams := fmt.Sprintf("id=in.(%s)&select=id,title,task_type,reward_coins,reward_xp", strings.Join(taskIDStrs, ","))
+		taskParams := fmt.Sprintf("id=in.(%s)&select=id,title,task_type,reward_coins,reward_xp,is_active,active_date", strings.Join(taskIDStrs, ","))
 		taskRaw, _ := a.client.Get(ctx, "odyssey_tasks", taskParams)
 		var tasksList []TaskRow
 		_ = json.Unmarshal(taskRaw, &tasksList)
@@ -1139,7 +1143,8 @@ func (a *API) HandleListPendingSubmissions(w http.ResponseWriter, r *http.Reques
 	// 5. Build enriched response
 	items := make([]PendingSubmissionView, len(subs))
 	for i, s := range subs {
-		t := taskMap[s.TaskID]
+		t, found := taskMap[s.TaskID]
+		isActive := found && t.IsActive
 		name := profMap[s.UserUID]
 		if name == "" {
 			name = s.UserUID
@@ -1171,6 +1176,8 @@ func (a *API) HandleListPendingSubmissions(w http.ResponseWriter, r *http.Reques
 			XPEarned:       s.XPEarned,
 			AdminNotes:     s.AdminNotes,
 			ReviewedAt:     s.ReviewedAt,
+			TaskIsActive:   &isActive,
+			TaskActiveDate: t.ActiveDate,
 		}
 	}
 
