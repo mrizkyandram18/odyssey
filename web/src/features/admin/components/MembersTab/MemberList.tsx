@@ -83,7 +83,7 @@ function StatusBadge({ member }: { member: any }) {
   return (
     <span
       data-testid={`member-status-${member.uid}`}
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${variantClasses[cfg.variant]}`}
+      className={`inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-bold ${variantClasses[cfg.variant]}`}
     >
       {cfg.variant === 'success' && cfg.dot && <span className="h-1.5 w-1.5 rounded-full bg-status-success" aria-hidden="true" />}
       {cfg.label}
@@ -112,7 +112,7 @@ function EndorsementConsentBadge({ member }: { member: any }) {
   return (
     <span
       data-testid={`member-endorsement-status-${member.uid}`}
-      className={`inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${cfg.cls}`}
+      className={`inline-flex w-fit items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${cfg.cls}`}
     >
       {cfg.label}
     </span>
@@ -124,25 +124,25 @@ function OpportunityBadge({ status, gap }: { status?: string; gap?: number }) {
   switch (status) {
     case 'SUFFICIENT':
       return (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-status-success/10 text-status-success border border-status-success/20 text-[10px] font-bold">
+        <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded-md bg-status-success/10 text-status-success border border-status-success/20 text-[10px] font-bold">
           Suplai Cukup
         </span>
       )
     case 'CAP_REACHED':
       return (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 text-[10px] font-bold">
+        <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 text-[10px] font-bold">
           Batas Penuh
         </span>
       )
     case 'GRANULARITY_BLOCKED':
       return (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-bold">
+        <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px] font-bold">
           Terganjal Task Manual (-{(gap ?? 0).toLocaleString('id-ID')})
         </span>
       )
     case 'SHORTFALL':
       return (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-status-error/10 text-status-error border border-status-error/20 text-[10px] font-bold">
+        <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded-md bg-status-error/10 text-status-error border border-status-error/20 text-[10px] font-bold">
           Kurang Misi (-{(gap ?? 0).toLocaleString('id-ID')})
         </span>
       )
@@ -317,8 +317,8 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                     const capVal = member.effective_earning_cap ?? member.monthly_earning_cap ?? 0
                     const needsConfirm = member.cap_source === 'CARRIED_FORWARD' && !member.cap_confirmed_for_period && !isAdminRole(member.role)
                     return (
-                      <tr key={member.uid} className="transition-colors hover:bg-surface-elevated/40">
-                        <td className="px-4 py-3">
+                      <tr key={member.uid} className="transition-colors hover:bg-surface-elevated/40 align-top">
+                        <td className="px-4 py-3.5 min-w-[165px]">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <Avatar
                               seed={member.avatar_seed || member.uid}
@@ -334,39 +334,39 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-3">
+                        <td className="px-3 py-3.5 whitespace-nowrap">
                           <RoleBadge role={member.role} />
                         </td>
-                        <td className="px-3 py-3">
+                        <td className="px-3 py-3.5 min-w-[155px]">
                           <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5 text-xs text-text-primary">
-                              <span className="font-medium">{last.text}</span>
-                              {last.sub && <span className="text-[10px] text-text-secondary">({last.sub})</span>}
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-primary">
+                              <span className="font-medium whitespace-nowrap">{last.text}</span>
+                              {last.sub && <span className="text-[10px] text-text-secondary whitespace-nowrap">({last.sub})</span>}
                             </div>
-                            <div className="flex items-center gap-2 text-[10px] text-text-secondary">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-text-secondary">
                               <span
                                 data-testid={`inactive-days-${member.uid}`}
-                                className={member.inactivity_status === 'INACTIVE' ? 'font-bold text-accent-gold' : ''}
+                                className={`whitespace-nowrap ${member.inactivity_status === 'INACTIVE' ? 'font-bold text-accent-gold' : ''}`}
                               >
                                 {formatInactive(member)}
                               </span>
                               <span>•</span>
-                              <span>{formatCycle(member.current_cycle_start, member.current_cycle_end)}</span>
+                              <span className="whitespace-nowrap">{formatCycle(member.current_cycle_start, member.current_cycle_end)}</span>
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-3">
-                          <div className="flex flex-col gap-1">
+                        <td className="px-3 py-3.5 min-w-[165px]">
+                          <div className="flex flex-col gap-1.5">
                             <StatusBadge member={member} />
                             <EndorsementConsentBadge member={member} />
                             {!member.is_active && member.block_reason ? (
-                              <span className="max-w-[140px] truncate text-[10px] text-text-secondary" title={member.block_reason}>
+                              <span className="max-w-[165px] truncate text-[10px] text-text-secondary" title={member.block_reason}>
                                 {member.block_reason}
                               </span>
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3.5 min-w-[260px]">
                           {isAdminRole(member.role) ? (
                             <div className="space-y-1">
                               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-text-secondary">
@@ -396,7 +396,7 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                               <p className="text-[10px] text-text-secondary">Atur target di Edit Anggota</p>
                             </div>
                           ) : (
-                            <div className="space-y-1.5 max-w-[235px]">
+                            <div className="space-y-2 min-w-[240px]">
                               {(() => {
                                 const baseTarget = member.monthly_coin_target ?? member.base_earning_cap ?? 3320
                                 const effectiveTarget = capVal > 0 ? capVal : baseTarget
@@ -406,12 +406,12 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                                 })
                                 return (
                                   <>
-                                    <div className="flex items-center justify-between text-[11px]">
-                                      <span className="font-mono font-bold text-text-primary">
+                                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                                      <span className="font-mono font-bold text-text-primary whitespace-nowrap">
                                         {earned.toLocaleString('id-ID')} / {effectiveTarget.toLocaleString('id-ID')}
                                       </span>
                                       <span
-                                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full border ${pace.badgeClass}`}
+                                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${pace.badgeClass}`}
                                       >
                                         {pace.label}
                                       </span>
@@ -422,18 +422,18 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                                         style={{ width: `${pace.targetPercent}%` }}
                                       />
                                     </div>
-                                    <div className="flex items-center justify-between text-[10px] text-text-secondary">
+                                    <div className="flex items-center justify-between gap-2 text-[10px] text-text-secondary">
                                       <span>
                                         {member.monthly_adjustment && member.monthly_adjustment > 0 ? (
                                           <span title={`Base: ${baseTarget.toLocaleString('id-ID')} - Penyesuaian: ${member.monthly_adjustment.toLocaleString('id-ID')}`}>
-                                            Batas: <strong>{capVal.toLocaleString('id-ID')} koin</strong> (Base {baseTarget.toLocaleString('id-ID')} - Adj {member.monthly_adjustment.toLocaleString('id-ID')})
+                                            Batas: <strong className="whitespace-nowrap">{capVal.toLocaleString('id-ID')} koin</strong> (Base {baseTarget.toLocaleString('id-ID')} - Adj {member.monthly_adjustment.toLocaleString('id-ID')})
                                           </span>
                                         ) : (
-                                          <span>Batas: {capVal > 0 ? `${capVal.toLocaleString('id-ID')} koin` : 'Rp0'}</span>
+                                          <span className="whitespace-nowrap">Batas: {capVal > 0 ? `${capVal.toLocaleString('id-ID')} koin` : 'Rp0'}</span>
                                         )}
                                       </span>
                                       {member.earning_locked && (
-                                        <span className="font-bold text-status-warning">🔒 Penuh</span>
+                                        <span className="font-bold text-status-warning whitespace-nowrap">🔒 Penuh</span>
                                       )}
                                     </div>
                                     {(needsConfirm || member.cap_confirmed_for_period) && (
@@ -444,29 +444,37 @@ export const MemberList: React.FC<MemberListProps> = ({ controller }) => {
                                             data-testid={`confirm-cap-${member.uid}`}
                                             onClick={() => handleConfirmSameCap(member)}
                                             disabled={processingId === member.uid}
-                                            className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold hover:bg-amber-500/25 cursor-pointer"
+                                            className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-bold hover:bg-amber-500/25 cursor-pointer whitespace-nowrap"
                                           >
                                             Diwarisi{member.inherited_from_period ? ` ${member.inherited_from_period}` : ''} • Konfirmasi Limit Sama
                                           </button>
                                         ) : member.cap_confirmed_for_period ? (
-                                          <span className="px-1.5 py-0.5 rounded-md bg-status-success/10 text-status-success border border-status-success/20 font-semibold">
+                                          <span className="inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-md bg-status-success/10 text-status-success border border-status-success/20 font-semibold">
                                             ✓ Dikonfirmasi ({member.cap_period})
                                           </span>
                                         ) : null}
                                       </div>
                                     )}
                                     {member.opportunity_status && (
-                                      <div data-testid={`opportunity-${member.uid}`} className="pt-1 border-t border-border-subtle/50 text-[10px] text-text-secondary space-y-0.5">
-                                        <div className="flex items-center justify-between gap-1">
-                                          <span>Suplai / Terbuka / Proyeksi:</span>
-                                          <strong className="font-mono text-text-primary">
-                                            {(member.eligible_task_reward_total ?? 0).toLocaleString('id-ID')} / {(member.open_task_reward_total ?? 0).toLocaleString('id-ID')} / {(member.projected_achievable_this_month ?? earned).toLocaleString('id-ID')}
-                                          </strong>
+                                      <div data-testid={`opportunity-${member.uid}`} className="pt-1.5 border-t border-border-subtle/50 text-[10px] text-text-secondary space-y-1.5">
+                                        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-surface-elevated/70 p-1.5 text-center border border-border-subtle/50">
+                                          <div>
+                                            <span className="block text-[9px] text-text-secondary">Suplai</span>
+                                            <strong className="font-mono text-text-primary">{(member.eligible_task_reward_total ?? 0).toLocaleString('id-ID')}</strong>
+                                          </div>
+                                          <div>
+                                            <span className="block text-[9px] text-text-secondary">Terbuka</span>
+                                            <strong className="font-mono text-text-primary">{(member.open_task_reward_total ?? 0).toLocaleString('id-ID')}</strong>
+                                          </div>
+                                          <div>
+                                            <span className="block text-[9px] text-text-secondary">Proyeksi</span>
+                                            <strong className="font-mono text-text-primary">{(member.projected_achievable_this_month ?? earned).toLocaleString('id-ID')}</strong>
+                                          </div>
                                         </div>
                                         {reserved > 0 && (
                                           <div className="flex items-center justify-between">
-                                            <span>Reservasi Pending Bulan Ini:</span>
-                                            <span className="font-mono">{reserved.toLocaleString('id-ID')} koin</span>
+                                            <span>Reservasi Pending:</span>
+                                            <span className="font-mono whitespace-nowrap">{reserved.toLocaleString('id-ID')} koin</span>
                                           </div>
                                         )}
                                         <div className="flex items-center justify-end">

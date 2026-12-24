@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Camera, RefreshCw, X, CheckCircle2, AlertCircle, Sparkles, Clock, ArrowRight } from 'lucide-react'
+import { Camera, RefreshCw, X, CheckCircle2, AlertCircle, Sparkles, Clock, ArrowRight, Maximize2, Minimize2 } from 'lucide-react'
 import type { TaskView } from '../../shared/types'
 import { tasksApi } from '../../shared/lib/api'
 import { compressImage, uploadTaskProof } from '../../shared/lib/compress'
@@ -22,6 +22,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [compressing, setCompressing] = useState(false)
+  const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false)
   const [uploading, setUploading] = useState(false)
   const isSubmittingRef = useRef(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -191,10 +192,41 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
                         alt="Preview Foto"
                         className="w-full h-full object-cover"
                       />
-                      <div className="absolute top-2 right-2 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-[10px] text-white font-medium">
+                      <div className="absolute top-2 left-2 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-[10px] text-white font-medium">
                         {(capturedFile ? capturedFile.size / 1024 : 0).toFixed(0)} KB (Optimal)
                       </div>
+                      <button
+                        type="button"
+                        data-testid="toggle-photo-fullscreen-button"
+                        onClick={() => setIsPreviewFullscreen(true)}
+                        aria-label="Layar Penuh"
+                        title="Lihat Layar Penuh"
+                        className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 text-white backdrop-blur-md flex items-center justify-center border border-white/20 cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
+                    {isPreviewFullscreen && (
+                      <div
+                        data-testid="photo-fullscreen-container"
+                        className="fixed inset-0 z-[60] bg-black flex flex-col items-center justify-center p-4"
+                      >
+                        <button
+                          type="button"
+                          data-testid="close-photo-fullscreen-button"
+                          onClick={() => setIsPreviewFullscreen(false)}
+                          aria-label="Tutup Layar Penuh"
+                          className="absolute top-4 right-4 z-20 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center border border-white/25 cursor-pointer"
+                        >
+                          <Minimize2 className="w-5 h-5" />
+                        </button>
+                        <img
+                          src={previewUrl}
+                          alt="Preview Foto Layar Penuh"
+                          className="max-w-full max-h-full object-contain"
+                        />
+                      </div>
+                    )}
                     <div className="text-center">
                       <button
                         type="button"

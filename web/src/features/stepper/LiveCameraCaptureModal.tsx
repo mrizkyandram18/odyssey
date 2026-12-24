@@ -430,7 +430,7 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
                             autoPlay
                             playsInline
                             muted
-                            className={`w-full h-full object-cover transition-transform ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
+                            className={`w-full h-full object-contain transition-transform ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
                             data-testid="camera-preview"
                           />
                         </div>
@@ -479,7 +479,7 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
                             autoPlay
                             playsInline
                             muted
-                            className={`w-full h-full object-cover transition-transform ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
+                            className={`w-full h-full object-contain transition-transform ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
                             data-testid="camera-preview"
                           />
                           {/* Floating Switch Camera & Fullscreen Buttons on Viewfinder */}

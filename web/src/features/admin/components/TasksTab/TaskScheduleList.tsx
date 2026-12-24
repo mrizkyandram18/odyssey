@@ -1,10 +1,11 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { Calendar, Plus, FileText, Edit3, Copy, Trash2, RefreshCw, GripVertical, CalendarPlus, CheckCircle2, X } from 'lucide-react'
 import { useAdminTasks } from '../../hooks/useAdminTasks'
+import { adminTasksApi } from '../../../../shared/lib/api'
 import { TaskTypeBadge } from '../shared/TaskTypeBadge'
 import { CreateTaskModal } from './CreateTaskModal'
 import { EditTaskModal } from './EditTaskModal'
-import type { MemberView, TaskView, BatchDuplicateResponse } from '../../../../shared/types'
+import type { MemberView, TaskView, BatchDuplicateResponse, PendingSubmissionView } from '../../../../shared/types'
 
 interface TaskScheduleListProps {
   members?: MemberView[]
@@ -48,6 +49,41 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
   const [batchKeepTitle, setBatchKeepTitle] = useState(true)
   const [batchSkipNonEmpty, setBatchSkipNonEmpty] = useState(true)
   const [batchResult, setBatchResult] = useState<BatchDuplicateResponse | null>(null)
+  const [submissions, setSubmissions] = useState<PendingSubmissionView[]>([])
+
+  useEffect(() => {
+    let active = true
+    if (typeof adminTasksApi?.getSubmissions !== 'function') return
+    adminTasksApi
+      .getSubmissions({ page: 1, limit: 100 })
+      .then((res: any) => {
+        if (!active) return
+        const items: PendingSubmissionView[] = Array.isArray(res) ? res : res?.items || []
+        setSubmissions(items)
+      })
+      .catch(() => {
+        /* ignore in contexts without submission access */
+      })
+    return () => {
+      active = false
+    }
+  }, [selectedDate, tasks.length])
+
+  const { countsByTask, rejectedList } = useMemo(() => {
+    const map = new Map<number, { approved: number; pending: number; rejected: number }>()
+    const rejected: PendingSubmissionView[] = []
+    for (const s of submissions) {
+      const cur = map.get(s.task_id) || { approved: 0, pending: 0, rejected: 0 }
+      if (s.status === 'APPROVED') cur.approved += 1
+      else if (s.status === 'PENDING') cur.pending += 1
+      else if (s.status === 'REJECTED') {
+        cur.rejected += 1
+        rejected.push(s)
+      }
+      map.set(s.task_id, cur)
+    }
+    return { countsByTask: map, rejectedList: rejected }
+  }, [submissions])
 
   const openBatchModal = (task: TaskView) => {
     setBatchTask(task)
@@ -166,6 +202,28 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
         </button>
       </div>
 
+      {/* Revision Tracing Strip across active tasks */}
+      {rejectedList.length > 0 && (
+        <div
+          data-testid="tasks-tab-revisions-strip"
+          className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/25 space-y-1.5 text-xs"
+        >
+          <p className="font-bold text-rose-700 dark:text-rose-300">
+            🔄 {rejectedList.length} tugas sedang menunggu revisi dari anggota
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {rejectedList.map((r) => (
+              <span
+                key={r.id}
+                className="px-2 py-0.5 rounded-lg bg-surface border border-rose-500/25 text-[11px] text-text-primary"
+              >
+                <strong>{r.user_name}:</strong> {r.task_title}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Missing Dates Coverage Strip */}
       {missingDatesToToday.length > 0 && (
         <div
@@ -272,6 +330,37 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
                       {task.description}
                     </p>
                   )}
+                  {(() => {
+                    const c = countsByTask.get(task.id)
+                    if (!c) {
+                      return (
+                        <div data-testid={`task-status-summary-${task.id}`} className="pt-0.5">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-surface-elevated text-text-secondary border border-border-subtle">
+                            Belum dikerjakan
+                          </span>
+                        </div>
+                      )
+                    }
+                    return (
+                      <div data-testid={`task-status-summary-${task.id}`} className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {c.approved > 0 && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-status-success/10 text-status-success border border-status-success/20">
+                            ✓ {c.approved} Disetujui
+                          </span>
+                        )}
+                        {c.pending > 0 && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                            ⏳ {c.pending} Menunggu
+                          </span>
+                        )}
+                        {c.rejected > 0 && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25">
+                            🔄 {c.rejected} Revisi
+                          </span>
+                        )}
+                      </div>
+                    )
+                  })()}
                 </div>
               </div>
 
