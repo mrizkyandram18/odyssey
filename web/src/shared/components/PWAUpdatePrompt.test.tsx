@@ -82,7 +82,9 @@ describe('PWAUpdatePrompt (Phase 2A - F-03 / F-POST-02 / F-POST-04)', () => {
 
     expect(screen.getByText('Pembaruan Sistem Tersedia')).toBeInTheDocument()
     expect(screen.getByTestId('pwa-update-button')).toBeInTheDocument()
-    expect(screen.getByTestId('pwa-later-button')).toBeInTheDocument()
+    expect(screen.queryByTestId('pwa-later-button')).toBeNull()
+    expect(screen.getByTestId('pwa-update-prompt')).toHaveAttribute('role', 'alertdialog')
+    expect(screen.getByTestId('pwa-update-prompt')).toHaveAttribute('aria-modal', 'true')
 
     // Crucial: Must NOT auto-reload after 800ms or 4000ms!
     await new Promise((r) => setTimeout(r, 1000))
@@ -90,7 +92,7 @@ describe('PWAUpdatePrompt (Phase 2A - F-03 / F-POST-02 / F-POST-04)', () => {
     expect(deleteCacheMock).not.toHaveBeenCalled()
   })
 
-  it('clicking Nanti dismisses the prompt without reloading', async () => {
+  it('blocks dismissal (no Nanti button) so user must click Perbarui', async () => {
     let callCount = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       callCount++
@@ -118,9 +120,10 @@ describe('PWAUpdatePrompt (Phase 2A - F-03 / F-POST-02 / F-POST-04)', () => {
       expect(screen.getByTestId('pwa-update-prompt')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByTestId('pwa-later-button'))
+    expect(screen.queryByTestId('pwa-later-button')).toBeNull()
+    fireEvent.click(screen.getByTestId('pwa-update-prompt'))
 
-    expect(screen.queryByTestId('pwa-update-prompt')).toBeNull()
+    expect(screen.getByTestId('pwa-update-prompt')).toBeInTheDocument()
     expect(window.location.reload).not.toHaveBeenCalled()
   })
 

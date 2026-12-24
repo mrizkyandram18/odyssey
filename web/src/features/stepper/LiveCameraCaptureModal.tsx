@@ -99,7 +99,11 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
       // iOS Safari — front ('user') and rear ('environment') are both correctly resolved.
       // Do NOT fall back to { video: true } here: that silently opens the wrong camera.
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: activeFacing } },
+        video: {
+          facingMode: { ideal: activeFacing },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
       })
       streamRef.current = stream
       setIsCameraOpen(true)
@@ -143,7 +147,11 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
       // label sudah ganti. exact melempar OverconstrainedError bila kamera
       // satunya tidak ada — sudah ditangani di catch + fallback di bawah.
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { exact: targetFacing } },
+        video: {
+          facingMode: { exact: targetFacing },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
       })
       streamRef.current = newStream
       setActiveFacing(targetFacing)
@@ -167,7 +175,11 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
       // Kembalikan stream lama agar preview tidak hitam/kosong.
       try {
         const fallback = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: activeFacing } },
+          video: {
+            facingMode: { ideal: activeFacing },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
         })
         streamRef.current = fallback
         if (videoRef.current) {
@@ -223,7 +235,10 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
         setCompressing(true)
         setErrorMessage(null)
         try {
-          const result = await compressImage(file, { maxWidth: 1280, maxHeight: 1280, quality: 0.7 })
+          let result = await compressImage(file, { maxWidth: 1920, maxHeight: 1920, quality: 0.88 })
+          if (result.file.size > 3.5 * 1024 * 1024) {
+            result = await compressImage(file, { maxWidth: 1920, maxHeight: 1920, quality: 0.75 })
+          }
           setCapturedFile(result.file)
           setPreviewUrl(result.dataUrl)
           stopStream()

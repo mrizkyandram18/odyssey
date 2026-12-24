@@ -35,12 +35,19 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
       setCompressing(true)
       setErrorMessage(null)
       try {
-        // Compress client-side to <= 1280px, quality 0.7, with timestamp watermark
-        const result = await compressImage(originalFile, {
-          maxWidth: 1280,
-          maxHeight: 1280,
-          quality: 0.7,
+        // Compress client-side to Full HD (<= 1920px, quality 0.88) with timestamp watermark
+        let result = await compressImage(originalFile, {
+          maxWidth: 1920,
+          maxHeight: 1920,
+          quality: 0.88,
         })
+        if (result.file.size > 3.5 * 1024 * 1024) {
+          result = await compressImage(originalFile, {
+            maxWidth: 1920,
+            maxHeight: 1920,
+            quality: 0.75,
+          })
+        }
         setCapturedFile(result.file)
         setPreviewUrl(result.dataUrl)
       } catch (err: any) {
