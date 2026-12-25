@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +72,8 @@ type PendingSubmissionView struct {
 	XPEarned       int            `json:"xp_earned,omitempty"`
 	AdminNotes     *string        `json:"admin_notes,omitempty"`
 	ReviewedAt     *string        `json:"reviewed_at,omitempty"`
+	TaskIsActive   *bool          `json:"task_is_active,omitempty"`
+	TaskActiveDate string         `json:"task_active_date,omitempty"`
 }
 
 func (a *API) requireAdmin(w http.ResponseWriter, r *http.Request) (*auth.SessionClaims, bool) {
@@ -96,28 +100,116 @@ func (a *API) HandleListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	date := strings.TrimSpace(r.URL.Query().Get("date"))
-	// Defensive default: empty date must not silently return all tasks; default to today in system timezone
-	if date == "" {
-		tz := shared.LoadConfig().Timezone
-		if tz == "" {
-			tz = shared.DefaultTimezone
+
+	tz := shared.LoadConfig().Timezone
+	if tz == "" {
+		tz = shared.DefaultTimezone
+	}
+	if raw, err := a.client.Get(ctx, "odyssey_system_config", "key=eq.timezone&select=value"); err == nil && len(raw) > 0 {
+		var rows []struct {
+			Value string `json:"value"`
 		}
-		if raw, err := a.client.Get(ctx, "odyssey_system_config", "key=eq.timezone&select=value"); err == nil && len(raw) > 0 {
-			var rows []struct {
-				Value string `json:"value"`
+		if err := json.Unmarshal(raw, &rows); err == nil && len(rows) > 0 && strings.TrimSpace(rows[0].Value) != "" {
+			if _, err := time.LoadLocation(strings.TrimSpace(rows[0].Value)); err == nil {
+				tz = strings.TrimSpace(rows[0].Value)
 			}
-			if err := json.Unmarshal(raw, &rows); err == nil && len(rows) > 0 && strings.TrimSpace(rows[0].Value) != "" {
-				if _, err := time.LoadLocation(strings.TrimSpace(rows[0].Value)); err == nil {
-					tz = strings.TrimSpace(rows[0].Value)
+		}
+	}
+	loc, _ := time.LoadLocation(tz)
+	if loc == nil {
+		loc = time.FixedZone("WIB", 7*3600)
+	}
+	nowInTz := time.Now().In(loc)
+	todayStr := nowInTz.Format("2006-01-02")
+
+	// Optional monthly coverage mode: GET /api/admin/tasks?month=YYYY-MM&summary=true
+	monthParam := strings.TrimSpace(r.URL.Query().Get("month"))
+	summaryMode := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("summary")), "true") || r.URL.Query().Get("summary") == "1"
+	if monthParam != "" {
+		parsedMonth, err := time.Parse("2006-01", monthParam)
+		if err != nil {
+			shared.WriteJSONError(w, "parameter month harus berformat YYYY-MM", http.StatusBadRequest)
+			return
+		}
+		monthStart := time.Date(parsedMonth.Year(), parsedMonth.Month(), 1, 0, 0, 0, 0, loc)
+		monthEnd := monthStart.AddDate(0, 1, -1)
+		monthStartStr := monthStart.Format("2006-01-02")
+		monthEndStr := monthEnd.Format("2006-01-02")
+
+		params := fmt.Sprintf("active_date=gte.%s&active_date=lte.%s&order=active_date.asc,step_order.asc,id.asc", monthStartStr, monthEndStr)
+		if claims.FamilyID != "" {
+			params = fmt.Sprintf("family_id=eq.%s&%s", claims.FamilyID, params)
+		}
+		raw, err := a.client.Get(ctx, "odyssey_tasks", params)
+		if err != nil {
+			shared.WriteJSONError(w, "failed to get monthly tasks: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		var list []map[string]any
+		if err := json.Unmarshal(raw, &list); err != nil {
+			list = []map[string]any{}
+		}
+		if claims.FamilyID != "" {
+			filtered := make([]map[string]any, 0, len(list))
+			for _, item := range list {
+				if famID, ok := item["family_id"].(string); !ok || famID == "" || famID == claims.FamilyID {
+					filtered = append(filtered, item)
+				}
+			}
+			list = filtered
+		}
+
+		if !summaryMode {
+			shared.WriteJSON(w, http.StatusOK, list)
+			return
+		}
+
+		coveredSet := make(map[string]bool)
+		for _, item := range list {
+			activeFlag, hasActive := item["is_active"].(bool)
+			if hasActive && !activeFlag {
+				continue
+			}
+			if ad, ok := item["active_date"].(string); ok && len(ad) >= 10 {
+				coveredSet[ad[:10]] = true
+			}
+		}
+		coveredDates := make([]string, 0, len(coveredSet))
+		for d := range coveredSet {
+			coveredDates = append(coveredDates, d)
+		}
+		sort.Strings(coveredDates)
+
+		// Missing dates from monthStart up to today (or end of past month)
+		cutoffStr := monthEndStr
+		curMonthStr := nowInTz.Format("2006-01")
+		if monthParam == curMonthStr && todayStr < cutoffStr {
+			cutoffStr = todayStr
+		}
+		missingDates := make([]string, 0)
+		if monthParam <= curMonthStr {
+			for cur := monthStart; cur.Format("2006-01-02") <= cutoffStr; cur = cur.AddDate(0, 0, 1) {
+				dStr := cur.Format("2006-01-02")
+				if !coveredSet[dStr] {
+					missingDates = append(missingDates, dStr)
 				}
 			}
 		}
-		loc, _ := time.LoadLocation(tz)
-		if loc == nil {
-			loc = time.FixedZone("WIB", 7*3600)
-		}
-		date = time.Now().In(loc).Format("2006-01-02")
+
+		shared.WriteJSON(w, http.StatusOK, map[string]any{
+			"period":                 monthParam,
+			"tasks":                  list,
+			"covered_dates":          coveredDates,
+			"missing_dates_to_today": missingDates,
+			"total_tasks_in_month":   len(list),
+		})
+		return
+	}
+
+	date := strings.TrimSpace(r.URL.Query().Get("date"))
+	// Defensive default: empty date must not silently return all tasks; default to today in system timezone
+	if date == "" {
+		date = todayStr
 	}
 
 	params := "order=active_date.desc,step_order.asc,id.asc"
@@ -518,12 +610,100 @@ func (a *API) HandleDeleteTask(w http.ResponseWriter, r *http.Request, taskID in
 	shared.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
+var idempotencyKeyRegex = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
 func (a *API) HandleDuplicateTask(w http.ResponseWriter, r *http.Request, taskID int64) {
 	claims, ok := a.requireAdmin(w, r)
 	if !ok {
 		return
 	}
 	ctx := r.Context()
+
+	// Check optional JSON body for batch multi-date duplication
+	bodyBytes, _ := io.ReadAll(r.Body)
+	if len(strings.TrimSpace(string(bodyBytes))) > 0 {
+		var batchReq struct {
+			TargetDates       []string `json:"target_dates"`
+			IdempotencyKey    string   `json:"idempotency_key"`
+			KeepTitle         *bool    `json:"keep_title"`
+			SkipNonEmptyDates *bool    `json:"skip_non_empty_dates"`
+		}
+		if err := json.Unmarshal(bodyBytes, &batchReq); err != nil {
+			shared.WriteJSONError(w, "invalid json payload: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		if batchReq.TargetDates != nil {
+			if len(batchReq.TargetDates) == 0 {
+				shared.WriteJSONError(w, "target_dates tidak boleh kosong", http.StatusBadRequest)
+				return
+			}
+			idemKey := strings.TrimSpace(batchReq.IdempotencyKey)
+			if !idempotencyKeyRegex.MatchString(idemKey) {
+				shared.WriteJSONError(w, "idempotency_key wajib diisi (1-128 karakter [A-Za-z0-9._:-])", http.StatusBadRequest)
+				return
+			}
+			dateSet := make(map[string]bool, len(batchReq.TargetDates))
+			for _, rawD := range batchReq.TargetDates {
+				d := strings.TrimSpace(rawD)
+				if _, err := time.Parse("2006-01-02", d); err != nil {
+					shared.WriteJSONError(w, fmt.Sprintf("format tanggal target tidak valid (%s), harus YYYY-MM-DD", rawD), http.StatusBadRequest)
+					return
+				}
+				dateSet[d] = true
+			}
+			if len(dateSet) > 31 {
+				shared.WriteJSONError(w, "maksimal 31 tanggal unik per batch duplikasi", http.StatusBadRequest)
+				return
+			}
+			uniqueDates := make([]string, 0, len(dateSet))
+			for d := range dateSet {
+				uniqueDates = append(uniqueDates, d)
+			}
+			sort.Strings(uniqueDates)
+
+			keepTitle := true
+			if batchReq.KeepTitle != nil {
+				keepTitle = *batchReq.KeepTitle
+			}
+			skipNonEmpty := true
+			if batchReq.SkipNonEmptyDates != nil {
+				skipNonEmpty = *batchReq.SkipNonEmptyDates
+			}
+
+			rpcRes, err := a.client.RPC(ctx, "odyssey_admin_duplicate_task_to_dates", map[string]any{
+				"p_task_id":              taskID,
+				"p_admin_uid":            claims.UID,
+				"p_target_dates":         uniqueDates,
+				"p_keep_title":           keepTitle,
+				"p_skip_non_empty_dates": skipNonEmpty,
+				"p_idempotency_key":      idemKey,
+			})
+			if err != nil {
+				errStr := err.Error()
+				code := http.StatusInternalServerError
+				switch {
+				case strings.Contains(errStr, "P0030"):
+					code = http.StatusConflict
+				case strings.Contains(errStr, "P0003"):
+					code = http.StatusForbidden
+				case strings.Contains(errStr, "P0002"):
+					code = http.StatusNotFound
+				case strings.Contains(errStr, "P0005"):
+					code = http.StatusBadRequest
+				}
+				shared.WriteJSONError(w, "gagal duplikasi batch tugas: "+errStr, code)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			if len(rpcRes) > 0 {
+				w.Write(rpcRes)
+			} else {
+				w.Write([]byte(`{"success":true}`))
+			}
+			return
+		}
+	}
 
 	tRaw, err := a.client.Get(ctx, "odyssey_tasks", fmt.Sprintf("id=eq.%d", taskID))
 	if err != nil || len(tRaw) == 0 {
@@ -946,10 +1126,12 @@ func (a *API) HandleListPendingSubmissions(w http.ResponseWriter, r *http.Reques
 		TaskType    string `json:"task_type"`
 		RewardCoins int    `json:"reward_coins"`
 		RewardXP    int    `json:"reward_xp"`
+		IsActive    bool   `json:"is_active"`
+		ActiveDate  string `json:"active_date"`
 	}
 	taskMap := make(map[int64]TaskRow)
 	if len(taskIDStrs) > 0 {
-		taskParams := fmt.Sprintf("id=in.(%s)&select=id,title,task_type,reward_coins,reward_xp", strings.Join(taskIDStrs, ","))
+		taskParams := fmt.Sprintf("id=in.(%s)&select=id,title,task_type,reward_coins,reward_xp,is_active,active_date", strings.Join(taskIDStrs, ","))
 		taskRaw, _ := a.client.Get(ctx, "odyssey_tasks", taskParams)
 		var tasksList []TaskRow
 		_ = json.Unmarshal(taskRaw, &tasksList)
@@ -961,7 +1143,8 @@ func (a *API) HandleListPendingSubmissions(w http.ResponseWriter, r *http.Reques
 	// 5. Build enriched response
 	items := make([]PendingSubmissionView, len(subs))
 	for i, s := range subs {
-		t := taskMap[s.TaskID]
+		t, found := taskMap[s.TaskID]
+		isActive := found && t.IsActive
 		name := profMap[s.UserUID]
 		if name == "" {
 			name = s.UserUID
@@ -993,6 +1176,8 @@ func (a *API) HandleListPendingSubmissions(w http.ResponseWriter, r *http.Reques
 			XPEarned:       s.XPEarned,
 			AdminNotes:     s.AdminNotes,
 			ReviewedAt:     s.ReviewedAt,
+			TaskIsActive:   &isActive,
+			TaskActiveDate: t.ActiveDate,
 		}
 	}
 
@@ -1353,7 +1538,7 @@ func (a *API) HandleGetAdminConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) HandleUpdateAdminConfig(w http.ResponseWriter, r *http.Request) {
-	_, ok := a.requireAdmin(w, r)
+	claims, ok := a.requireAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -1455,13 +1640,13 @@ func (a *API) HandleUpdateAdminConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Helper to upsert key
-	upsert := func(key, value string) {
-		payload := map[string]any{"key": key, "value": value}
-		_, err := a.client.MutateAtomic(ctx, http.MethodPost, "odyssey_system_config", payload, "", "resolution=merge-duplicates")
-		if err != nil {
-			_, _ = a.client.Mutate(ctx, http.MethodPatch, "odyssey_system_config", map[string]any{"value": value}, "key=eq."+key)
-		}
+	type cfgUpsert struct {
+		key   string
+		value string
+	}
+	var pendingUpserts []cfgUpsert
+	queueUpsert := func(key, value string) {
+		pendingUpserts = append(pendingUpserts, cfgUpsert{key: key, value: value})
 	}
 
 	if req.StartDay != nil {
@@ -1469,78 +1654,78 @@ func (a *API) HandleUpdateAdminConfig(w http.ResponseWriter, r *http.Request) {
 			shared.WriteJSONError(w, "start_day must be 1-31", http.StatusBadRequest)
 			return
 		}
-		upsert("redemption_start_day", strconv.Itoa(*req.StartDay))
+		queueUpsert("redemption_start_day", strconv.Itoa(*req.StartDay))
 	}
 	if req.EndDay != nil {
 		if *req.EndDay < 1 || *req.EndDay > 31 {
 			shared.WriteJSONError(w, "end_day must be 1-31", http.StatusBadRequest)
 			return
 		}
-		upsert("redemption_end_day", strconv.Itoa(*req.EndDay))
+		queueUpsert("redemption_end_day", strconv.Itoa(*req.EndDay))
 	}
 	if req.PayoutDay != nil {
 		if *req.PayoutDay < 1 || *req.PayoutDay > 31 {
 			shared.WriteJSONError(w, "payout_day must be 1-31", http.StatusBadRequest)
 			return
 		}
-		upsert("payout_day", strconv.Itoa(*req.PayoutDay))
+		queueUpsert("payout_day", strconv.Itoa(*req.PayoutDay))
 	}
 	if req.EarningPeriodDays != nil {
 		if *req.EarningPeriodDays < 1 || *req.EarningPeriodDays > 365 {
 			shared.WriteJSONError(w, "earning_period_days must be 1-365", http.StatusBadRequest)
 			return
 		}
-		upsert("earning_period_days", strconv.Itoa(*req.EarningPeriodDays))
+		queueUpsert("earning_period_days", strconv.Itoa(*req.EarningPeriodDays))
 	}
 	if req.ConversionRate != nil {
 		if *req.ConversionRate <= 0 {
 			shared.WriteJSONError(w, "conversion_rate must be > 0", http.StatusBadRequest)
 			return
 		}
-		upsert("coin_conversion_rate", strconv.Itoa(*req.ConversionRate))
+		queueUpsert("coin_conversion_rate", strconv.Itoa(*req.ConversionRate))
 	}
 	if req.PayoutTargetRupiah != nil {
 		if *req.PayoutTargetRupiah < 0 {
 			shared.WriteJSONError(w, "payout_target_rupiah must be >= 0", http.StatusBadRequest)
 			return
 		}
-		upsert("payout_target_rupiah", strconv.Itoa(*req.PayoutTargetRupiah))
+		queueUpsert("payout_target_rupiah", strconv.Itoa(*req.PayoutTargetRupiah))
 	}
 	if req.MaxPayoutCoins != nil {
 		if *req.MaxPayoutCoins <= 0 {
 			shared.WriteJSONError(w, "max_payout_coins must be > 0", http.StatusBadRequest)
 			return
 		}
-		upsert("max_payout_coins", strconv.Itoa(*req.MaxPayoutCoins))
+		queueUpsert("max_payout_coins", strconv.Itoa(*req.MaxPayoutCoins))
 	}
 	if req.Timezone != nil {
 		if _, err := time.LoadLocation(*req.Timezone); err != nil {
 			shared.WriteJSONError(w, "invalid timezone", http.StatusBadRequest)
 			return
 		}
-		upsert("timezone", *req.Timezone)
+		queueUpsert("timezone", *req.Timezone)
 	}
 	if req.AutoBlockInactivityDays != nil {
 		if *req.AutoBlockInactivityDays < 0 || *req.AutoBlockInactivityDays > 365 {
 			shared.WriteJSONError(w, "auto_block_inactivity_days must be 0..365 (0 = disabled)", http.StatusBadRequest)
 			return
 		}
-		upsert("auto_block_inactivity_days", strconv.Itoa(*req.AutoBlockInactivityDays))
-		upsert("AUTO_BLOCK_INACTIVITY_DAYS", strconv.Itoa(*req.AutoBlockInactivityDays))
+		queueUpsert("auto_block_inactivity_days", strconv.Itoa(*req.AutoBlockInactivityDays))
+		queueUpsert("AUTO_BLOCK_INACTIVITY_DAYS", strconv.Itoa(*req.AutoBlockInactivityDays))
 	}
 	if req.MonthlyCoinTarget != nil {
 		if *req.MonthlyCoinTarget < 0 || *req.MonthlyCoinTarget > 10000 {
 			shared.WriteJSONError(w, "default_monthly_coin_target must be 0..10000", http.StatusBadRequest)
 			return
 		}
-		upsert("default_monthly_coin_target", strconv.Itoa(*req.MonthlyCoinTarget))
+		queueUpsert("default_monthly_coin_target", strconv.Itoa(*req.MonthlyCoinTarget))
 	}
 	if req.MaxMonthlyEarningCapCeiling != nil {
 		if *req.MaxMonthlyEarningCapCeiling < 0 {
 			shared.WriteJSONError(w, "max_monthly_earning_cap_ceiling must be >= 0", http.StatusBadRequest)
 			return
 		}
-		upsert("max_monthly_earning_cap_ceiling", strconv.Itoa(*req.MaxMonthlyEarningCapCeiling))
+		queueUpsert("max_monthly_earning_cap_ceiling", strconv.Itoa(*req.MaxMonthlyEarningCapCeiling))
 	}
 	if req.MonthlyEarningCap != nil {
 		if *req.MonthlyEarningCap < 0 {
@@ -1553,13 +1738,13 @@ func (a *API) HandleUpdateAdminConfig(w http.ResponseWriter, r *http.Request) {
 		} else if v, err := strconv.Atoi(curMap["max_monthly_earning_cap_ceiling"]); err == nil {
 			effectiveCeiling = v
 		}
-		if effectiveCeiling > 0 && *req.MonthlyEarningCap > effectiveCeiling {
+		if effectiveCeiling >= 0 && *req.MonthlyEarningCap > effectiveCeiling {
 			shared.WriteJSONError(w, fmt.Sprintf("default_monthly_earning_cap (%d) cannot exceed ceiling (%d)", *req.MonthlyEarningCap, effectiveCeiling), http.StatusBadRequest)
 			return
 		}
-		upsert("default_monthly_earning_cap", strconv.Itoa(*req.MonthlyEarningCap))
+		queueUpsert("default_monthly_earning_cap", strconv.Itoa(*req.MonthlyEarningCap))
 	}
-	if req.MaxMonthlyEarningCapCeiling != nil && *req.MaxMonthlyEarningCapCeiling > 0 {
+	if req.MaxMonthlyEarningCapCeiling != nil && *req.MaxMonthlyEarningCapCeiling >= 0 {
 		effectiveCap := -1
 		if req.MonthlyEarningCap != nil {
 			effectiveCap = *req.MonthlyEarningCap
@@ -1588,7 +1773,7 @@ func (a *API) HandleUpdateAdminConfig(w http.ResponseWriter, r *http.Request) {
 			shared.WriteJSONError(w, "invalid level_cap_bonus format", http.StatusBadRequest)
 			return
 		}
-		upsert("level_cap_bonus", string(b))
+		queueUpsert("level_cap_bonus", string(b))
 	}
 
 	// Announcement (existing odyssey_system_config keys; no new table).
@@ -1645,28 +1830,90 @@ func (a *API) HandleUpdateAdminConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.AnnouncementEnabled != nil {
 			if *req.AnnouncementEnabled {
-				upsert("announcement_enabled", "true")
+				queueUpsert("announcement_enabled", "true")
 			} else {
-				upsert("announcement_enabled", "false")
+				queueUpsert("announcement_enabled", "false")
 			}
 		}
 		if req.AnnouncementTitle != nil {
-			upsert("announcement_title", strings.TrimSpace(*req.AnnouncementTitle))
+			queueUpsert("announcement_title", strings.TrimSpace(*req.AnnouncementTitle))
 		}
 		if req.AnnouncementBody != nil {
-			upsert("announcement_body", strings.TrimSpace(*req.AnnouncementBody))
+			queueUpsert("announcement_body", strings.TrimSpace(*req.AnnouncementBody))
 		}
 		if req.AnnouncementAudience != nil {
-			upsert("announcement_audience", strings.ToUpper(strings.TrimSpace(*req.AnnouncementAudience)))
+			queueUpsert("announcement_audience", strings.ToUpper(strings.TrimSpace(*req.AnnouncementAudience)))
 		}
 		if req.AnnouncementStartAt != nil {
-			upsert("announcement_start_at", strings.TrimSpace(*req.AnnouncementStartAt))
+			queueUpsert("announcement_start_at", strings.TrimSpace(*req.AnnouncementStartAt))
 		}
 		if req.AnnouncementEndAt != nil {
-			upsert("announcement_end_at", strings.TrimSpace(*req.AnnouncementEndAt))
+			queueUpsert("announcement_end_at", strings.TrimSpace(*req.AnnouncementEndAt))
 		}
 		if req.AnnouncementPriority != nil {
-			upsert("announcement_priority", strings.ToLower(strings.TrimSpace(*req.AnnouncementPriority)))
+			queueUpsert("announcement_priority", strings.ToLower(strings.TrimSpace(*req.AnnouncementPriority)))
+		}
+	}
+
+	// Helper to upsert key safely (rejects reserved idem: namespace)
+	upsert := func(key, value string) error {
+		normKey := strings.ToLower(strings.TrimSpace(key))
+		if strings.HasPrefix(normKey, "idem:") {
+			return fmt.Errorf("forbidden config key prefix idem:")
+		}
+		payload := map[string]any{"key": key, "value": value}
+		_, err := a.client.MutateAtomic(ctx, http.MethodPost, "odyssey_system_config", payload, "", "resolution=merge-duplicates")
+		if err != nil {
+			_, err = a.client.Mutate(ctx, http.MethodPatch, "odyssey_system_config", map[string]any{"value": value}, "key=eq."+key)
+		}
+		return err
+	}
+
+	// Commit queued writes only after ALL validation checks succeed
+	for _, item := range pendingUpserts {
+		switch item.key {
+		case "max_monthly_earning_cap_ceiling":
+			ceilInt, _ := strconv.Atoi(item.value)
+			if _, err := a.client.RPC(ctx, "odyssey_admin_set_global_earning_cap_ceiling", map[string]any{
+				"p_admin_uid":   claims.UID,
+				"p_new_ceiling": ceilInt,
+			}); err != nil {
+				errStr := err.Error()
+				code := http.StatusInternalServerError
+				switch {
+				case strings.Contains(errStr, "P0029"), strings.Contains(errStr, "P0031"):
+					code = http.StatusConflict
+				case strings.Contains(errStr, "P0003"):
+					code = http.StatusForbidden
+				case strings.Contains(errStr, "P0005"):
+					code = http.StatusBadRequest
+				}
+				shared.WriteJSONError(w, "gagal update ceiling global: "+errStr, code)
+				return
+			}
+		case "timezone":
+			if _, err := a.client.RPC(ctx, "odyssey_admin_set_system_timezone", map[string]any{
+				"p_admin_uid": claims.UID,
+				"p_timezone":  item.value,
+			}); err != nil {
+				errStr := err.Error()
+				code := http.StatusInternalServerError
+				switch {
+				case strings.Contains(errStr, "P0031"):
+					code = http.StatusConflict
+				case strings.Contains(errStr, "P0003"):
+					code = http.StatusForbidden
+				case strings.Contains(errStr, "P0005"):
+					code = http.StatusBadRequest
+				}
+				shared.WriteJSONError(w, "gagal update timezone: "+errStr, code)
+				return
+			}
+		default:
+			if err := upsert(item.key, item.value); err != nil {
+				shared.WriteJSONError(w, "failed to update config: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
 		}
 	}
 

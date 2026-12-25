@@ -6,7 +6,6 @@ export const PWAUpdatePrompt: React.FC = () => {
   const [needRefresh, setNeedRefresh] = useState(false)
   const [isUpdating, setIsUpdating] = useState(false)
   const [updateError, setUpdateError] = useState<string | null>(null)
-  const [dismissed, setDismissed] = useState(false)
   const controllerCleanupRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
@@ -151,45 +150,41 @@ export const PWAUpdatePrompt: React.FC = () => {
     }
   }
 
-  if (!needRefresh || dismissed) return null
+  if (!needRefresh) return null
 
   return (
     <div
       data-testid="pwa-update-prompt"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-md z-[9999] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl bg-zinc-900 text-white p-4 shadow-2xl border border-zinc-700 animate-slideUp"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="pwa-update-title"
+      className="fixed inset-0 z-[9999] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="flex items-start gap-2.5">
-        <div className="w-2.5 h-2.5 rounded-full bg-accent-magic animate-ping shrink-0 mt-1" />
-        <div className="text-xs">
-          <p className="font-bold text-white">Pembaruan Sistem Tersedia</p>
-          <p className="text-zinc-400 text-[11px] leading-relaxed">
-            Versi baru Odyssey tersedia. Simpan pekerjaan Anda lalu perbarui.
-          </p>
-          {updateError && (
-            <p className="text-rose-400 text-[11px] font-medium mt-1" data-testid="pwa-error-message">
-              {updateError}
+      <div className="w-full max-w-sm rounded-2xl bg-zinc-900 text-white p-5 shadow-2xl border border-zinc-700 space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="w-3 h-3 rounded-full bg-accent-magic animate-ping shrink-0 mt-1" />
+          <div className="space-y-1">
+            <p id="pwa-update-title" className="font-bold text-sm text-white">
+              Pembaruan Sistem Tersedia
             </p>
-          )}
+            <p className="text-zinc-300 text-xs leading-relaxed">
+              Versi baru Odyssey tersedia. Wajib perbarui aplikasi terlebih dahulu agar semua fitur berjalan normal.
+            </p>
+            {updateError && (
+              <p className="text-rose-400 text-xs font-medium pt-1" data-testid="pwa-error-message">
+                {updateError}
+              </p>
+            )}
+          </div>
         </div>
-      </div>
-      <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-        <button
-          type="button"
-          data-testid="pwa-later-button"
-          onClick={() => setDismissed(true)}
-          disabled={isUpdating}
-          className="px-2.5 py-1.5 rounded-xl text-zinc-400 hover:text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
-        >
-          Nanti
-        </button>
         <button
           type="button"
           data-testid="pwa-update-button"
           onClick={handleUpdate}
           disabled={isUpdating}
-          className="px-3.5 py-1.5 rounded-xl bg-accent-magic text-white hover:brightness-110 text-xs font-bold cursor-pointer transition-all shadow-md active:scale-95 disabled:opacity-50"
+          className="w-full py-2.5 px-4 rounded-xl bg-accent-magic text-white hover:brightness-110 text-xs font-bold cursor-pointer transition-all shadow-md active:scale-95 disabled:opacity-50"
         >
-          {isUpdating ? 'Memuat...' : updateError ? 'Coba Lagi' : 'Perbarui'}
+          {isUpdating ? 'Memuat...' : updateError ? 'Coba Lagi' : 'Perbarui Sekarang'}
         </button>
       </div>
     </div>

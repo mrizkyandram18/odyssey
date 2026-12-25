@@ -80,9 +80,9 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
         video.srcObject = streamRef.current
       }
       video.onloadedmetadata = () => {
-        video.play().catch((err) => console.warn('Video play error:', err))
+        video.play()?.catch?.((err) => console.warn('Video play error:', err))
       }
-      video.play().catch((err) => console.warn('Video play error:', err))
+      video.play()?.catch?.((err) => console.warn('Video play error:', err))
     }
   }, [isCameraOpen])
 
@@ -223,7 +223,10 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
         setCompressing(true)
         setErrorMessage(null)
         try {
-          const result = await compressImage(file, { maxWidth: 1280, maxHeight: 1280, quality: 0.7 })
+          let result = await compressImage(file, { maxWidth: 1920, maxHeight: 1920, quality: 0.88 })
+          if (result.file.size > 3.5 * 1024 * 1024) {
+            result = await compressImage(file, { maxWidth: 1920, maxHeight: 1920, quality: 0.75 })
+          }
           setCapturedFile(result.file)
           setPreviewUrl(result.dataUrl)
           stopStream()
@@ -373,68 +376,81 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
                         {isRequesting ? 'Membuka Kamera...' : isRevision ? 'Ambil Foto Ulang' : 'Buka Kamera'}
                       </button>
                     ) : (
-                      <div className="space-y-3">
-                        <div className="relative aspect-[4/3] w-full max-w-[360px] mx-auto rounded-2xl overflow-hidden border-2 border-accent-magic bg-black">
+                      <div
+                        data-testid="camera-fullscreen-container"
+                        className="fixed inset-0 z-[60] bg-black flex flex-col"
+                      >
+                        {/* Top overlay bar */}
+                        <div className="absolute top-0 inset-x-0 z-20 p-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 to-transparent">
+                          <button
+                            type="button"
+                            onClick={handleCancelCamera}
+                            className="px-3.5 py-2 rounded-full bg-black/65 hover:bg-black/85 text-white text-xs font-bold backdrop-blur-md border border-white/20 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid="switch-camera-overlay-button"
+                              onClick={handleSwitchCamera}
+                              disabled={isSwitchingCamera || isRequesting}
+                              className="px-3 py-2 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20 disabled:opacity-50"
+                              title="Putar Kamera (Depan / Belakang)"
+                              aria-label="Putar Kamera"
+                            >
+                              <SwitchCamera className={`w-4 h-4 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+                              <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Fullscreen Video Viewfinder */}
+                        <div className="relative flex-1 w-full h-full overflow-hidden">
                           <video
                             ref={(el) => {
                               videoRef.current = el
                               if (el && streamRef.current && el.srcObject !== streamRef.current) {
                                 el.srcObject = streamRef.current
                                 el.onloadedmetadata = () => {
-                                  el.play().catch((err) => console.warn('Video play error:', err))
+                                  el.play()?.catch?.((err) => console.warn('Video play error:', err))
                                 }
-                                el.play().catch((err) => console.warn('Video play error:', err))
+                                el.play()?.catch?.((err) => console.warn('Video play error:', err))
                               }
                             }}
                             autoPlay
                             playsInline
                             muted
-                            className={`w-full h-full object-cover transition-transform ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
+                            className={`w-full h-full object-contain transition-transform ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
                             data-testid="camera-preview"
                           />
-                          {/* Floating Switch Camera Button on Viewfinder */}
-                          <button
-                            type="button"
-                            data-testid="switch-camera-overlay-button"
-                            onClick={handleSwitchCamera}
-                            disabled={isSwitchingCamera || isRequesting}
-                            className="absolute top-2.5 right-2.5 z-10 px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20"
-                            title="Putar Kamera (Depan / Belakang)"
-                            aria-label="Putar Kamera"
-                          >
-                            <SwitchCamera className={`w-3.5 h-3.5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
-                            <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
-                          </button>
                         </div>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={handleCancelCamera}
-                            className="py-3 px-3.5 rounded-xl bg-surface-elevated border border-border-subtle text-text-secondary font-bold hover:bg-surface cursor-pointer"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="switch-camera-button"
-                            onClick={handleSwitchCamera}
-                            disabled={isSwitchingCamera || isRequesting || uploading}
-                            className="py-3 px-3 rounded-xl bg-surface-elevated border border-border-subtle text-text-primary font-bold hover:bg-surface flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 transition-all"
-                            title="Putar Kamera Depan / Belakang"
-                            aria-label="Putar Kamera"
-                          >
-                            <SwitchCamera className={`w-4 h-4 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
-                            <span className="text-xs whitespace-nowrap">Putar Kamera</span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="capture-button"
-                            onClick={handleCapture}
-                            disabled={compressing || isSwitchingCamera || uploading}
-                            className="flex-1 py-3 rounded-xl bg-accent-magic text-white font-bold shadow hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
-                          >
-                            <Camera className="w-4 h-4" /> Ambil Foto
-                          </button>
+
+                        {/* Bottom large control bar */}
+                        <div className="absolute bottom-0 inset-x-0 z-20 p-5 pb-7 bg-gradient-to-t from-black/85 via-black/50 to-transparent">
+                          <div className="max-w-md mx-auto flex items-center gap-3">
+                            <button
+                              type="button"
+                              data-testid="switch-camera-button"
+                              onClick={handleSwitchCamera}
+                              disabled={isSwitchingCamera || isRequesting || uploading}
+                              className="py-4 px-4 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 text-white font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+                              title="Putar Kamera Depan / Belakang"
+                              aria-label="Putar Kamera"
+                            >
+                              <SwitchCamera className={`w-5 h-5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+                              <span className="text-xs whitespace-nowrap">Putar Kamera</span>
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="capture-button"
+                              onClick={handleCapture}
+                              disabled={compressing || isSwitchingCamera || uploading}
+                              className="flex-1 py-4 rounded-2xl bg-accent-magic text-white font-extrabold text-base shadow-lg shadow-accent-magic/30 hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
+                            >
+                              <Camera className="w-5 h-5" /> Ambil Foto
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )}

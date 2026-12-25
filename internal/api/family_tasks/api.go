@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -58,28 +59,7 @@ func getEffectiveEarningCap(ctx context.Context, client db.SupabaseClient, uid s
 	if user.Role != "MEMBER" {
 		return 0
 	}
-	if user.IncomeStatus != "CONFIGURED" || user.MonthlyEarningCap == nil || *user.MonthlyEarningCap <= 0 {
-		return 0
-	}
-	baseCap := *user.MonthlyEarningCap
-
-	// Ceiling check
-	ceiling := 10000
-	if cfgRaw, err := client.Get(ctx, "odyssey_system_config", "key=eq.max_monthly_earning_cap_ceiling&select=value"); err == nil && len(cfgRaw) > 0 {
-		var cfgRows []struct {
-			Value string `json:"value"`
-		}
-		if err := json.Unmarshal(cfgRaw, &cfgRows); err == nil && len(cfgRows) > 0 {
-			if v, err := strconv.Atoi(strings.TrimSpace(cfgRows[0].Value)); err == nil && v > 0 {
-				ceiling = v
-			}
-		}
-	}
-	if baseCap > ceiling {
-		baseCap = ceiling
-	}
-
-	// Current Jakarta year & month
+	// 1. Check carry-forward monthly target row at or before current month (falls back to profile when empty)
 	tz := fetchSystemTimezone(ctx, client)
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
@@ -87,6 +67,47 @@ func getEffectiveEarningCap(ctx context.Context, client db.SupabaseClient, uid s
 	}
 	nowInTz := time.Now().In(loc)
 	year, month := nowInTz.Year(), int(nowInTz.Month())
+	monthStartStr := fmt.Sprintf("%04d-%02d-01", year, month)
+
+	effStatus := user.IncomeStatus
+	effBaseCapPtr := user.MonthlyEarningCap
+	if mtRaw, mtErr := client.Get(ctx, "odyssey_member_monthly_targets", fmt.Sprintf("user_uid=eq.%s&period_start=lte.%s&order=period_start.desc&select=income_status,monthly_earning_cap", uid, monthStartStr)); mtErr == nil && len(mtRaw) > 0 {
+		var mtRows []struct {
+			IncomeStatus      string `json:"income_status"`
+			MonthlyEarningCap *int   `json:"monthly_earning_cap"`
+		}
+		if err := json.Unmarshal(mtRaw, &mtRows); err == nil {
+			for _, r := range mtRows {
+				st := strings.ToUpper(strings.TrimSpace(r.IncomeStatus))
+				if st != "" {
+					effStatus = st
+					effBaseCapPtr = r.MonthlyEarningCap
+					break
+				}
+			}
+		}
+	}
+
+	if effStatus != "CONFIGURED" || effBaseCapPtr == nil || *effBaseCapPtr <= 0 {
+		return 0
+	}
+	baseCap := *effBaseCapPtr
+
+	// Ceiling check (0 is explicit 0 ceiling, never falls back to 10000)
+	ceiling := 10000
+	if cfgRaw, err := client.Get(ctx, "odyssey_system_config", "key=eq.max_monthly_earning_cap_ceiling&select=value"); err == nil && len(cfgRaw) > 0 {
+		var cfgRows []struct {
+			Value string `json:"value"`
+		}
+		if err := json.Unmarshal(cfgRaw, &cfgRows); err == nil && len(cfgRows) > 0 {
+			if v, err := strconv.Atoi(strings.TrimSpace(cfgRows[0].Value)); err == nil && v >= 0 {
+				ceiling = v
+			}
+		}
+	}
+	if baseCap > ceiling {
+		baseCap = ceiling
+	}
 
 	// Scheduled historical adjustment deduction
 	deduction := 0
@@ -114,23 +135,33 @@ func getEarnedThisPeriodForUser(ctx context.Context, client db.SupabaseClient, u
 		loc = time.FixedZone("WIB", 7*3600)
 	}
 	nowInTz := time.Now().In(loc)
-	// Calendar month: 1 → last day (not target_earning 1-24)
-	lastDay := time.Date(nowInTz.Year(), nowInTz.Month()+1, 0, 0, 0, 0, 0, loc).Day()
-	periodStart := time.Date(nowInTz.Year(), nowInTz.Month(), 1, 0, 0, 0, 0, loc).UTC().Format(time.RFC3339)
-	periodEnd := time.Date(nowInTz.Year(), nowInTz.Month(), lastDay+1, 0, 0, 0, 0, loc).UTC().Format(time.RFC3339)
-	raw, err := client.Get(ctx, "odyssey_coin_transactions", fmt.Sprintf("user_uid=eq.%s&type=eq.TASK_REWARD&created_at=gte.%s&created_at=lt.%s&select=amount", uid, periodStart, periodEnd))
+	curYear, curMonth := nowInTz.Year(), int(nowInTz.Month())
+	periodStart := time.Date(curYear, nowInTz.Month(), 1, 0, 0, 0, 0, loc)
+	periodEnd := periodStart.AddDate(0, 1, 0)
+	raw, err := client.Get(ctx, "odyssey_coin_transactions", fmt.Sprintf("user_uid=eq.%s&type=eq.TASK_REWARD&select=amount,period_year,period_month,created_at", uid))
 	if err != nil || len(raw) == 0 {
 		return 0
 	}
 	var rows []struct {
-		Amount int `json:"amount"`
+		Amount      int       `json:"amount"`
+		PeriodYear  *int      `json:"period_year"`
+		PeriodMonth *int      `json:"period_month"`
+		CreatedAt   time.Time `json:"created_at"`
 	}
 	if err := json.Unmarshal(raw, &rows); err != nil {
 		return 0
 	}
 	sum := 0
 	for _, r := range rows {
-		sum += r.Amount
+		if r.PeriodYear != nil && r.PeriodMonth != nil {
+			if *r.PeriodYear == curYear && *r.PeriodMonth == curMonth {
+				sum += r.Amount
+			}
+			continue
+		}
+		if r.CreatedAt.IsZero() || (!r.CreatedAt.Before(periodStart) && r.CreatedAt.Before(periodEnd)) {
+			sum += r.Amount
+		}
 	}
 	return sum
 }
@@ -138,7 +169,7 @@ func getEarnedThisPeriodForUser(ctx context.Context, client db.SupabaseClient, u
 func isEarningHalted(ctx context.Context, client db.SupabaseClient, uid string) bool {
 	cap := getEffectiveEarningCap(ctx, client, uid)
 	if cap <= 0 {
-		return false
+		return true
 	}
 	earned := getEarnedThisPeriodForUser(ctx, client, uid)
 	return earned >= cap
@@ -168,16 +199,18 @@ type TaskRecord struct {
 }
 
 type SubmissionRecord struct {
-	ID             int64   `json:"id"`
-	TaskID         int64   `json:"task_id"`
-	UserUID        string  `json:"user_uid"`
-	SubmissionType string  `json:"submission_type"`
-	Status         string  `json:"status"`
-	CoinsEarned    int     `json:"coins_earned"`
-	ReservedCoins  int     `json:"reserved_coins,omitempty"`
-	XPEarned       int     `json:"xp_earned"`
-	AdminNotes     *string `json:"admin_notes,omitempty"`
-	CreatedAt      string  `json:"created_at"`
+	ID                  int64   `json:"id"`
+	TaskID              int64   `json:"task_id"`
+	UserUID             string  `json:"user_uid"`
+	SubmissionType      string  `json:"submission_type"`
+	Status              string  `json:"status"`
+	CoinsEarned         int     `json:"coins_earned"`
+	ReservedCoins       int     `json:"reserved_coins,omitempty"`
+	ReservedPeriodYear  *int    `json:"reserved_period_year,omitempty"`
+	ReservedPeriodMonth *int    `json:"reserved_period_month,omitempty"`
+	XPEarned            int     `json:"xp_earned"`
+	AdminNotes          *string `json:"admin_notes,omitempty"`
+	CreatedAt           string  `json:"created_at"`
 }
 
 type TaskView struct {
@@ -187,6 +220,7 @@ type TaskView struct {
 	TaskType       string         `json:"task_type"`
 	EvaluationType string         `json:"evaluation_type,omitempty"`
 	StepOrder      int            `json:"step_order"`
+	ActiveDate     string         `json:"active_date,omitempty"`
 	RewardCoins    int            `json:"reward_coins"`
 	RewardXP       int            `json:"reward_xp"`
 	Status         string         `json:"status"` // "UNLOCKED", "LOCKED", "PENDING", "APPROVED", "REJECTED"
@@ -199,6 +233,80 @@ type TaskView struct {
 	CoinsEarned    int            `json:"coins_earned"`
 	XPEarned       int            `json:"xp_earned"`
 	SubmittedAt    *string        `json:"submitted_at,omitempty"`
+}
+
+func buildDayTaskViews(dbTaskList []TaskRecord, subMap map[int64]SubmissionRecord) []TaskView {
+	taskViews := make([]TaskView, len(dbTaskList))
+	prevStepCompletedOrPending := true
+
+	for i, t := range dbTaskList {
+		sub, hasSub := subMap[t.ID]
+
+		cfg := t.Config
+		if cfg == nil {
+			cfg = make(map[string]any)
+		} else {
+			cfgCopy := make(map[string]any, len(cfg))
+			for k, v := range cfg {
+				cfgCopy[k] = v
+			}
+			cfg = cfgCopy
+		}
+
+		if t.YoutubeURL != "" && cfg["youtube_url"] == nil {
+			cfg["youtube_url"] = t.YoutubeURL
+		}
+		if t.Questions != nil && cfg["questions"] == nil {
+			cfg["questions"] = t.Questions
+		}
+
+		if sanitizedCfg, ok := sanitizeValue(cfg).(map[string]any); ok {
+			cfg = sanitizedCfg
+		}
+		if cfg["questions"] != nil {
+			cfg["questions"] = sanitizeQuestions(cfg["questions"])
+		}
+
+		evalType := tasks.ResolveEvaluationTypeForConfig(t.TaskType, t.EvaluationType, t.Config)
+
+		view := TaskView{
+			ID:             t.ID,
+			Title:          t.Title,
+			Description:    t.Description,
+			TaskType:       t.TaskType,
+			EvaluationType: evalType,
+			StepOrder:      t.StepOrder,
+			ActiveDate:     t.ActiveDate,
+			RewardCoins:    t.RewardCoins,
+			RewardXP:       t.RewardXP,
+			TargetScope:    t.TargetScope,
+			TargetUserUID:  t.TargetUserUID,
+			Config:         cfg,
+		}
+
+		if hasSub {
+			view.Status = sub.Status
+			view.CoinsEarned = sub.CoinsEarned
+			view.XPEarned = sub.XPEarned
+			view.AdminNotes = sub.AdminNotes
+			createdAt := sub.CreatedAt
+			view.SubmittedAt = &createdAt
+			view.IsLocked = false
+			prevStepCompletedOrPending = (sub.Status == "APPROVED" || sub.Status == "PENDING")
+		} else {
+			if prevStepCompletedOrPending {
+				view.Status = "UNLOCKED"
+				view.IsLocked = false
+			} else {
+				view.Status = "LOCKED"
+				view.IsLocked = true
+			}
+			prevStepCompletedOrPending = false
+		}
+
+		taskViews[i] = view
+	}
+	return taskViews
 }
 
 // sanitizeValue recursively strips any answer-leaking fields from maps, slices, and nested structures.
@@ -268,11 +376,12 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	uid := claims.UID
 	familyID := claims.FamilyID
 
-	// 0. Fetch user profile for active check, join-date backlog guard & wallet cap
+	// 0. Fetch user profile for active check, join-date backlog guard, wallet cap, & endorsement consent
 	var userJoinDateStr string
 	var walletBalanceCap *int
 	var walletBalance int64
 	var isMemberRole bool
+	endorsementConsent := "PENDING"
 	profRaw, err := a.client.Get(ctx, "odyssey_user_profiles", fmt.Sprintf("uid=eq.%s", uid))
 	if err == nil && len(profRaw) > 0 {
 		var profs []db.UserProfile
@@ -286,6 +395,9 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 			if isMemberRole && profs[0].WalletBalanceCap != nil && *profs[0].WalletBalanceCap > 0 {
 				walletBalanceCap = profs[0].WalletBalanceCap
 			}
+			if profs[0].EndorsementConsent != "" {
+				endorsementConsent = profs[0].EndorsementConsent
+			}
 			tzName := fetchSystemTimezone(ctx, a.client)
 			loc, err := time.LoadLocation(tzName)
 			if err != nil {
@@ -295,17 +407,31 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 1. Fetch active tasks for today, filtered by family_id and active_date using system timezone
+	// 1. Fetch active tasks for [catchupStart .. today] in system timezone
+	// Using single deterministic query ordered by step_order.asc,id.asc.
 	tzName := fetchSystemTimezone(ctx, a.client)
 	loc, err := time.LoadLocation(tzName)
 	if err != nil {
 		loc = time.FixedZone("WIB", 7*3600)
 	}
-	todayStr := time.Now().In(loc).Format("2006-01-02")
+	nowInTz := time.Now().In(loc)
+	curYear, curMonth := nowInTz.Year(), int(nowInTz.Month())
+	todayStr := nowInTz.Format("2006-01-02")
+	monthStartTime := time.Date(curYear, nowInTz.Month(), 1, 0, 0, 0, 0, loc)
+	monthEndTime := monthStartTime.AddDate(0, 1, 0)
+	monthStartStr := monthStartTime.Format("2006-01-02")
+	catchupStartStr := monthStartStr
+	if userJoinDateStr != "" && userJoinDateStr > catchupStartStr {
+		catchupStartStr = userJoinDateStr
+	}
 
-	params := fmt.Sprintf("is_active=eq.true&active_date=eq.%s&order=step_order.asc,id.asc", todayStr)
+	dateFilter := fmt.Sprintf("active_date=eq.%s", todayStr)
+	if todayStr > catchupStartStr {
+		dateFilter = fmt.Sprintf("active_date=gte.%s&active_date=lte.%s", catchupStartStr, todayStr)
+	}
+	params := fmt.Sprintf("is_active=eq.true&%s&order=step_order.asc,id.asc", dateFilter)
 	if familyID != "" {
-		params = fmt.Sprintf("is_active=eq.true&family_id=eq.%s&active_date=eq.%s&order=step_order.asc,id.asc", familyID, todayStr)
+		params = fmt.Sprintf("is_active=eq.true&family_id=eq.%s&%s&order=step_order.asc,id.asc", familyID, dateFilter)
 	}
 
 	taskRaw, err := a.client.Get(ctx, "odyssey_tasks", params)
@@ -314,29 +440,39 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var dbTaskList []TaskRecord
-	if err := json.Unmarshal(taskRaw, &dbTaskList); err != nil {
+	var rawTaskList []TaskRecord
+	if err := json.Unmarshal(taskRaw, &rawTaskList); err != nil {
 		shared.WriteJSONError(w, "invalid tasks payload", http.StatusInternalServerError)
 		return
 	}
 
-	// In-memory filter: family_id, target scope authorization, and new user backlog guard
-	filtered := make([]TaskRecord, 0, len(dbTaskList))
-	for _, t := range dbTaskList {
-		if familyID != "" && t.FamilyID != familyID {
+	// Split today tasks vs same-month catch-up tasks with family, USER scope, & join-date filtering
+	hasEndorsementTasks := false
+	dbTaskList := make([]TaskRecord, 0, len(rawTaskList))
+	cuFiltered := make([]TaskRecord, 0, len(rawTaskList))
+	for _, t := range rawTaskList {
+		if familyID != "" && t.FamilyID != "" && t.FamilyID != familyID {
 			continue
 		}
-		// Personal task authorization: USER scope must match authenticated UID
 		if t.TargetScope == "USER" && t.TargetUserUID != uid {
 			continue
 		}
-		// New user backlog guard: task date cannot be before user join date
 		if userJoinDateStr != "" && t.ActiveDate != "" && t.ActiveDate < userJoinDateStr {
 			continue
 		}
-		filtered = append(filtered, t)
+		isEndorsement := isEndorsementConfig(t.Config)
+		if isEndorsement {
+			hasEndorsementTasks = true
+			if endorsementConsent == "OPTED_OUT" {
+				continue
+			}
+		}
+		if t.ActiveDate == "" || t.ActiveDate == todayStr {
+			dbTaskList = append(dbTaskList, t)
+		} else if t.ActiveDate >= catchupStartStr && t.ActiveDate < todayStr {
+			cuFiltered = append(cuFiltered, t)
+		}
 	}
-	dbTaskList = filtered
 
 	// 2. Fetch user's submissions
 	subRaw, err := a.client.Get(ctx, "odyssey_task_submissions", fmt.Sprintf("user_uid=eq.%s", uid))
@@ -351,79 +487,31 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. Build step views and evaluate linear progression
-	// Rule: Step 1 is always unlocked. Step N is unlocked if Step N-1 has been submitted (PENDING or APPROVED).
-	taskViews := make([]TaskView, len(dbTaskList))
-	var prevStepCompletedOrPending bool = true
+	taskViews := buildDayTaskViews(dbTaskList, subMap)
 
-	for i, t := range dbTaskList {
-		sub, hasSub := subMap[t.ID]
-
-		cfg := t.Config
-		if cfg == nil {
-			cfg = make(map[string]any)
-		} else {
-			// Deep copy config to prevent mutation of cache
-			cfgCopy := make(map[string]any)
-			for k, v := range cfg {
-				cfgCopy[k] = v
+	// 3b. Build same-month catch-up task views sorted newest catch-up date first
+	catchupViews := make([]TaskView, 0)
+	if len(cuFiltered) > 0 {
+		byDate := make(map[string][]TaskRecord)
+		dateOrder := make([]string, 0)
+		for _, t := range cuFiltered {
+			if _, exists := byDate[t.ActiveDate]; !exists {
+				dateOrder = append(dateOrder, t.ActiveDate)
 			}
-			cfg = cfgCopy
+			byDate[t.ActiveDate] = append(byDate[t.ActiveDate], t)
 		}
-
-		// Backward compatibility fields
-		if t.YoutubeURL != "" && cfg["youtube_url"] == nil {
-			cfg["youtube_url"] = t.YoutubeURL
-		}
-		if t.Questions != nil && cfg["questions"] == nil {
-			cfg["questions"] = t.Questions
-		}
-
-		// CRITICAL SECURITY FIX: Sanitize entire config and questions so correct answers NEVER leak to frontend
-		if sanitizedCfg, ok := sanitizeValue(cfg).(map[string]any); ok {
-			cfg = sanitizedCfg
-		}
-		if cfg["questions"] != nil {
-			cfg["questions"] = sanitizeQuestions(cfg["questions"])
-		}
-
-		evalType := tasks.ResolveEvaluationTypeForConfig(t.TaskType, t.EvaluationType, t.Config)
-
-		view := TaskView{
-			ID:             t.ID,
-			Title:          t.Title,
-			Description:    t.Description,
-			TaskType:       t.TaskType,
-			EvaluationType: evalType,
-			StepOrder:      t.StepOrder,
-			RewardCoins:    t.RewardCoins,
-			RewardXP:       t.RewardXP,
-			TargetScope:    t.TargetScope,
-			TargetUserUID:  t.TargetUserUID,
-			Config:         cfg,
-		}
-
-		if hasSub {
-			view.Status = sub.Status // "APPROVED", "PENDING", or "REJECTED"
-			view.CoinsEarned = sub.CoinsEarned
-			view.XPEarned = sub.XPEarned
-			view.AdminNotes = sub.AdminNotes
-			createdAt := sub.CreatedAt
-			view.SubmittedAt = &createdAt
-			view.IsLocked = false
-			// Current step is submitted/done, so next step will be unlocked
-			prevStepCompletedOrPending = (sub.Status == "APPROVED" || sub.Status == "PENDING")
-		} else {
-			if prevStepCompletedOrPending {
-				view.Status = "UNLOCKED"
-				view.IsLocked = false
-			} else {
-				view.Status = "LOCKED"
-				view.IsLocked = true
+		sort.Slice(dateOrder, func(i, j int) bool {
+			return dateOrder[i] > dateOrder[j]
+		})
+		for _, dStr := range dateOrder {
+			dayViews := buildDayTaskViews(byDate[dStr], subMap)
+			for _, dv := range dayViews {
+				if dv.Status == "APPROVED" {
+					continue
+				}
+				catchupViews = append(catchupViews, dv)
 			}
-			prevStepCompletedOrPending = false
 		}
-
-		taskViews[i] = view
 	}
 
 	// Defense-in-depth: earning cap status & wallet balance hard cap
@@ -432,9 +520,17 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 	earned := getEarnedThisPeriodForUser(ctx, a.client, uid)
 
 	pendingReservedCoins := 0
+	reservedThisPeriod := 0
 	for _, s := range submissions {
 		if s.Status == "PENDING" && s.ReservedCoins > 0 {
 			pendingReservedCoins += s.ReservedCoins
+			if s.ReservedPeriodYear != nil && s.ReservedPeriodMonth != nil {
+				if *s.ReservedPeriodYear == curYear && *s.ReservedPeriodMonth == curMonth {
+					reservedThisPeriod += s.ReservedCoins
+				}
+			} else if tParsed, pErr := time.Parse(time.RFC3339, s.CreatedAt); pErr != nil || (!tParsed.Before(monthStartTime) && tParsed.Before(monthEndTime)) {
+				reservedThisPeriod += s.ReservedCoins
+			}
 		}
 	}
 
@@ -473,13 +569,22 @@ func (a *API) HandleGetToday(w http.ResponseWriter, r *http.Request) {
 				taskViews[i].EarningLocked = true
 			}
 		}
+		for i := range catchupViews {
+			if catchupViews[i].RewardCoins > 0 {
+				catchupViews[i].EarningLocked = true
+			}
+		}
 	}
 
 	shared.WriteJSON(w, http.StatusOK, map[string]any{
 		"tasks":                  taskViews,
+		"catchup_tasks":          catchupViews,
+		"endorsement_consent":    endorsementConsent,
+		"has_endorsement_tasks":  hasEndorsementTasks,
 		"earning_locked":         earningLocked,
 		"earning_cap":            cap,
 		"earned":                 earned,
+		"reserved":               reservedThisPeriod,
 		"wallet_cap_reached":     walletCapReached,
 		"wallet_balance_cap":     walletBalanceCap,
 		"wallet_balance":         walletBalance,
@@ -563,6 +668,35 @@ func (a *API) HandleSubmit(w http.ResponseWriter, r *http.Request) {
 	if targetTask.TargetScope == "USER" && targetTask.TargetUserUID != uid {
 		shared.WriteJSONError(w, "access denied: task is assigned to another user", http.StatusForbidden)
 		return
+	}
+
+	// Endorsement consent check: user must explicitly opt in before submitting endorsement tasks
+	if isEndorsementConfig(targetTask.Config) {
+		consent := getEndorsementConsent(ctx, a.client, uid)
+		if consent == "OPTED_OUT" {
+			shared.WriteJSONError(w, "Kamu memilih tidak mengikuti tugas endorsement", http.StatusForbidden)
+			return
+		}
+		if consent != "OPTED_IN" {
+			shared.WriteJSONError(w, "Harap konfirmasi persetujuan tugas endorsement terlebih dahulu", http.StatusForbidden)
+			return
+		}
+	}
+
+	// Same-month catch-up & active window check
+	if targetTask.ActiveDate != "" {
+		tzName := fetchSystemTimezone(ctx, a.client)
+		loc, err := time.LoadLocation(tzName)
+		if err != nil {
+			loc = time.FixedZone("WIB", 7*3600)
+		}
+		nowInTz := time.Now().In(loc)
+		todayStr := nowInTz.Format("2006-01-02")
+		monthStartStr := time.Date(nowInTz.Year(), nowInTz.Month(), 1, 0, 0, 0, 0, loc).Format("2006-01-02")
+		if targetTask.ActiveDate < monthStartStr || targetTask.ActiveDate > todayStr {
+			shared.WriteJSONError(w, "tugas di luar periode bulan berjalan tidak dapat dikerjakan", http.StatusBadRequest)
+			return
+		}
 	}
 
 	// 2. Check if already approved (Anti-double-claim check at API level)
@@ -839,6 +973,35 @@ func (a *API) HandleGetTask(w http.ResponseWriter, r *http.Request, taskID int64
 		return
 	}
 
+	// Endorsement consent check: user must explicitly opt in before submitting endorsement tasks
+	if isEndorsementConfig(targetTask.Config) {
+		consent := getEndorsementConsent(ctx, a.client, uid)
+		if consent == "OPTED_OUT" {
+			shared.WriteJSONError(w, "Kamu memilih tidak mengikuti tugas endorsement", http.StatusForbidden)
+			return
+		}
+		if consent != "OPTED_IN" {
+			shared.WriteJSONError(w, "Harap konfirmasi persetujuan tugas endorsement terlebih dahulu", http.StatusForbidden)
+			return
+		}
+	}
+
+	// Same-month catch-up & active window check
+	if targetTask.ActiveDate != "" {
+		tzName := fetchSystemTimezone(ctx, a.client)
+		loc, err := time.LoadLocation(tzName)
+		if err != nil {
+			loc = time.FixedZone("WIB", 7*3600)
+		}
+		nowInTz := time.Now().In(loc)
+		todayStr := nowInTz.Format("2006-01-02")
+		monthStartStr := time.Date(nowInTz.Year(), nowInTz.Month(), 1, 0, 0, 0, 0, loc).Format("2006-01-02")
+		if targetTask.ActiveDate < monthStartStr || targetTask.ActiveDate > todayStr {
+			shared.WriteJSONError(w, "tugas di luar periode bulan berjalan tidak dapat dikerjakan", http.StatusBadRequest)
+			return
+		}
+	}
+
 	// Fetch user's submission for this task if any
 	subRaw, _ := a.client.Get(ctx, "odyssey_task_submissions", fmt.Sprintf("task_id=eq.%d&user_uid=eq.%s", taskID, uid))
 	var submissions []SubmissionRecord
@@ -903,10 +1066,96 @@ func (a *API) HandleGetTask(w http.ResponseWriter, r *http.Request, taskID int64
 	shared.WriteJSON(w, http.StatusOK, view)
 }
 
+func isEndorsementConfig(cfg any) bool {
+	if cfg == nil {
+		return false
+	}
+	switch v := cfg.(type) {
+	case map[string]any:
+		flag, _ := v["is_endorsement"].(bool)
+		return flag
+	case json.RawMessage:
+		if len(v) == 0 {
+			return false
+		}
+		var m map[string]any
+		if err := json.Unmarshal(v, &m); err == nil {
+			flag, _ := m["is_endorsement"].(bool)
+			return flag
+		}
+	case string:
+		if strings.TrimSpace(v) == "" {
+			return false
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(v), &m); err == nil {
+			flag, _ := m["is_endorsement"].(bool)
+			return flag
+		}
+	}
+	return false
+}
+
+func getEndorsementConsent(ctx context.Context, client db.SupabaseClient, uid string) string {
+	raw, err := client.Get(ctx, "odyssey_user_profiles", fmt.Sprintf("uid=eq.%s&select=endorsement_consent", uid))
+	if err != nil || len(raw) == 0 {
+		return "PENDING"
+	}
+	var rows []struct {
+		EndorsementConsent string `json:"endorsement_consent"`
+	}
+	if err := json.Unmarshal(raw, &rows); err == nil && len(rows) > 0 && rows[0].EndorsementConsent != "" {
+		return rows[0].EndorsementConsent
+	}
+	return "PENDING"
+}
+
+func (a *API) HandleSetEndorsementConsent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	claims, ok := auth.ClaimsFromContext(ctx)
+	if !ok || claims == nil {
+		shared.WriteUnauthorized(w)
+		return
+	}
+	uid := claims.UID
+
+	var req struct {
+		Consent string `json:"consent"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		shared.WriteJSONError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	consent := strings.ToUpper(strings.TrimSpace(req.Consent))
+	if consent != "OPTED_IN" && consent != "OPTED_OUT" {
+		shared.WriteJSONError(w, "consent harus OPTED_IN atau OPTED_OUT", http.StatusBadRequest)
+		return
+	}
+
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	patch := map[string]any{
+		"endorsement_consent":            consent,
+		"endorsement_consent_updated_at": nowStr,
+	}
+	if _, err := a.client.Mutate(ctx, http.MethodPatch, "odyssey_user_profiles", patch, fmt.Sprintf("uid=eq.%s", uid)); err != nil {
+		shared.WriteJSONError(w, "gagal menyimpan persetujuan endorsement: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	shared.WriteJSON(w, http.StatusOK, map[string]any{
+		"endorsement_consent":            consent,
+		"endorsement_consent_updated_at": nowStr,
+	})
+}
+
 func (a *API) Handler(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	if r.Method == http.MethodGet && path == "/api/tasks/today" {
 		a.HandleGetToday(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && path == "/api/tasks/endorsement-consent" {
+		a.HandleSetEndorsementConsent(w, r)
 		return
 	}
 	if r.Method == http.MethodPost && path == "/api/tasks/upload" {

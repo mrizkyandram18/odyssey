@@ -330,6 +330,15 @@ export const SubmissionCard: React.FC<SubmissionCardProps> = ({
           </div>
         )}
 
+        {isSubRejected && (
+          <p
+            data-testid="submission-awaiting-resubmit-note"
+            className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-2.5 py-1.5"
+          >
+            Menunggu kirim ulang dari anggota — otomatis tampil di Misi Susulan bulan berjalan.
+          </p>
+        )}
+
         {/* Pending Review Controls */}
         {isSubPending && (
           <div className="pt-2 border-t border-border-subtle space-y-2.5">

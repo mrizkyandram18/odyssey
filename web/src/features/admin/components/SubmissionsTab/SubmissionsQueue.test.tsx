@@ -263,4 +263,32 @@ describe('Gate 2-C — penalty progressive disclosure (presentation only)', () =
     fireEvent.change(penaltyInput, { target: { value: '25' } })
     expect(penaltyInput.value).toBe('25')
   })
+
+  it('shows revision tracing banner when rejectedTotal > 0 and navigates to Ditolak on click', async () => {
+    vi.mocked(adminTasksApi.getSubmissions).mockImplementation(async (params: any) => {
+      if (params?.status === 'REJECTED' && params?.limit === 1) {
+        return paged([], 1, 2, false, 1)
+      }
+      if (params?.status === 'REJECTED') {
+        return paged([{ ...sub(9, 'REJECTED'), admin_notes: 'Perbaiki framing' }], 1, 2, false)
+      }
+      if (params?.status === 'PENDING' && params?.limit === 1) {
+        return paged([], 1, 1, false, 1)
+      }
+      return paged([sub(1)], 1, 1, false)
+    })
+
+    render(<SubmissionsQueue />)
+    await waitFor(() => {
+      expect(screen.getByTestId('pending-revisions-strip')).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('pending-revisions-strip')).toHaveTextContent('2 tugas sedang menunggu revisi dari anggota')
+    expect(screen.getByTestId('rejected-filter-count')).toHaveTextContent('2')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lihat Daftar Revisi' }))
+    await waitFor(() => {
+      expect(screen.getByText('Tugas 9')).toBeInTheDocument()
+    })
+    expect(screen.getByTestId('submission-awaiting-resubmit-note')).toBeInTheDocument()
+  })
 })

@@ -65,13 +65,13 @@ func (a *API) HandleGet(w http.ResponseWriter, r *http.Request) {
 
 // PUT /api/admin/payout-config
 type UpsertRequest struct {
-	UserUID               string  `json:"user_uid"`
-	PayoutFrequency       string  `json:"payout_frequency"`
-	MinimumWithdrawalCoins int     `json:"minimum_withdrawal_coins"`
-	PayoutWeekday         *int    `json:"payout_weekday"`
-	PayoutMonthStartDay   *int    `json:"payout_month_start_day"`
-	PayoutMonthEndDay     *int    `json:"payout_month_end_day"`
-	Enabled               *bool   `json:"enabled"`
+	UserUID                string `json:"user_uid"`
+	PayoutFrequency        string `json:"payout_frequency"`
+	MinimumWithdrawalCoins int    `json:"minimum_withdrawal_coins"`
+	PayoutWeekday          *int   `json:"payout_weekday"`
+	PayoutMonthStartDay    *int   `json:"payout_month_start_day"`
+	PayoutMonthEndDay      *int   `json:"payout_month_end_day"`
+	Enabled                *bool  `json:"enabled"`
 }
 
 func (a *API) HandleUpsert(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +130,9 @@ func (a *API) HandleUpsert(w http.ResponseWriter, r *http.Request) {
 			// default to system
 			raw, _ := a.client.Get(ctx, "odyssey_system_config", "key=eq.default_payout_weekday&select=value")
 			if len(raw) > 0 {
-				var rows []struct{ Value string `json:"value"` }
+				var rows []struct {
+					Value string `json:"value"`
+				}
 				_ = json.Unmarshal(raw, &rows)
 				if len(rows) > 0 {
 					if v, err := strconv.Atoi(strings.TrimSpace(rows[0].Value)); err == nil {
@@ -240,11 +242,11 @@ func (a *API) HandleUpsert(w http.ResponseWriter, r *http.Request) {
 
 // System config update for payout globals
 type SystemConfigRequest struct {
-	DefaultPayoutFrequency       *string `json:"default_payout_frequency"`
+	DefaultPayoutFrequency        *string `json:"default_payout_frequency"`
 	DefaultMinimumWithdrawalCoins *int    `json:"default_minimum_withdrawal_coins"`
-	DefaultPayoutWeekday         *int    `json:"default_payout_weekday"`
-	DefaultPayoutMonthStartDay   *int    `json:"default_payout_month_start_day"`
-	DefaultPayoutMonthEndDay     *int    `json:"default_payout_month_end_day"`
+	DefaultPayoutWeekday          *int    `json:"default_payout_weekday"`
+	DefaultPayoutMonthStartDay    *int    `json:"default_payout_month_start_day"`
+	DefaultPayoutMonthEndDay      *int    `json:"default_payout_month_end_day"`
 }
 
 func (a *API) HandleUpdateSystemConfig(w http.ResponseWriter, r *http.Request) {
@@ -257,47 +259,78 @@ func (a *API) HandleUpdateSystemConfig(w http.ResponseWriter, r *http.Request) {
 		shared.WriteJSONError(w, "invalid json: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	upsert := func(key, value string) {
-		payload := map[string]any{"key": key, "value": value}
-		_, err := a.client.MutateAtomic(ctx, http.MethodPost, "odyssey_system_config", payload, "", "resolution=merge-duplicates")
-		if err != nil {
-			_, _ = a.client.Mutate(ctx, http.MethodPatch, "odyssey_system_config", map[string]any{"value": value}, "key=eq."+key)
-		}
-	}
 	if req.DefaultPayoutFrequency != nil {
 		if !payout.IsValidFrequency(*req.DefaultPayoutFrequency) {
 			shared.WriteJSONError(w, "default_payout_frequency tidak valid", http.StatusBadRequest)
 			return
 		}
-		upsert("default_payout_frequency", strings.ToUpper(strings.TrimSpace(*req.DefaultPayoutFrequency)))
 	}
 	if req.DefaultMinimumWithdrawalCoins != nil {
 		if *req.DefaultMinimumWithdrawalCoins <= 0 || *req.DefaultMinimumWithdrawalCoins > 100000 {
 			shared.WriteJSONError(w, "default_minimum_withdrawal_coins harus 1..100000", http.StatusBadRequest)
 			return
 		}
-		upsert("default_minimum_withdrawal_coins", strconv.Itoa(*req.DefaultMinimumWithdrawalCoins))
 	}
 	if req.DefaultPayoutWeekday != nil {
 		if *req.DefaultPayoutWeekday < 0 || *req.DefaultPayoutWeekday > 6 {
 			shared.WriteJSONError(w, "default_payout_weekday harus 0..6", http.StatusBadRequest)
 			return
 		}
-		upsert("default_payout_weekday", strconv.Itoa(*req.DefaultPayoutWeekday))
 	}
 	if req.DefaultPayoutMonthStartDay != nil {
 		if *req.DefaultPayoutMonthStartDay < 1 || *req.DefaultPayoutMonthStartDay > 31 {
 			shared.WriteJSONError(w, "default_payout_month_start_day harus 1..31", http.StatusBadRequest)
 			return
 		}
-		upsert("default_payout_month_start_day", strconv.Itoa(*req.DefaultPayoutMonthStartDay))
 	}
 	if req.DefaultPayoutMonthEndDay != nil {
 		if *req.DefaultPayoutMonthEndDay < 1 || *req.DefaultPayoutMonthEndDay > 31 {
 			shared.WriteJSONError(w, "default_payout_month_end_day harus 1..31", http.StatusBadRequest)
 			return
 		}
-		upsert("default_payout_month_end_day", strconv.Itoa(*req.DefaultPayoutMonthEndDay))
+	}
+
+	upsert := func(key, value string) error {
+		normKey := strings.ToLower(strings.TrimSpace(key))
+		if strings.HasPrefix(normKey, "idem:") {
+			return fmt.Errorf("forbidden config key prefix idem:")
+		}
+		payload := map[string]any{"key": key, "value": value}
+		_, err := a.client.MutateAtomic(ctx, http.MethodPost, "odyssey_system_config", payload, "", "resolution=merge-duplicates")
+		if err != nil {
+			_, err = a.client.Mutate(ctx, http.MethodPatch, "odyssey_system_config", map[string]any{"value": value}, "key=eq."+key)
+		}
+		return err
+	}
+	if req.DefaultPayoutFrequency != nil {
+		if err := upsert("default_payout_frequency", strings.ToUpper(strings.TrimSpace(*req.DefaultPayoutFrequency))); err != nil {
+			shared.WriteJSONError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if req.DefaultMinimumWithdrawalCoins != nil {
+		if err := upsert("default_minimum_withdrawal_coins", strconv.Itoa(*req.DefaultMinimumWithdrawalCoins)); err != nil {
+			shared.WriteJSONError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if req.DefaultPayoutWeekday != nil {
+		if err := upsert("default_payout_weekday", strconv.Itoa(*req.DefaultPayoutWeekday)); err != nil {
+			shared.WriteJSONError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if req.DefaultPayoutMonthStartDay != nil {
+		if err := upsert("default_payout_month_start_day", strconv.Itoa(*req.DefaultPayoutMonthStartDay)); err != nil {
+			shared.WriteJSONError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	if req.DefaultPayoutMonthEndDay != nil {
+		if err := upsert("default_payout_month_end_day", strconv.Itoa(*req.DefaultPayoutMonthEndDay)); err != nil {
+			shared.WriteJSONError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	// Validate window ordering if both provided or one updated
 	shared.WriteJSON(w, http.StatusOK, map[string]string{"status": "updated"})

@@ -308,6 +308,42 @@ export const MemberCapSection: React.FC<MemberCapSectionProps> = ({
               {member.earning_locked ? '🔒 Batas Tercapai' : '✓ Masih Bisa Memperoleh Koin'}
             </span>
           </div>
+
+          {/* Period source & Monthly Config History */}
+          {(member.cap_period || (member.monthly_history && member.monthly_history.length > 0)) && (
+            <div className="pt-2 border-t border-border-subtle/50 space-y-1.5 text-[11px]">
+              {member.cap_period && (
+                <div className="flex items-center justify-between text-text-secondary">
+                  <span>Periode Aktif ({member.cap_period}):</span>
+                  <span className={`font-bold ${member.cap_confirmed_for_period ? 'text-status-success' : 'text-amber-600 dark:text-amber-400'}`}>
+                    {member.cap_confirmed_for_period
+                      ? 'Dikonfirmasi Eksplisit'
+                      : member.cap_source === 'CARRIED_FORWARD'
+                        ? `Diwarisi${member.inherited_from_period ? ` dari ${member.inherited_from_period}` : ''}`
+                        : member.cap_source || 'Belum Diatur'}
+                  </span>
+                </div>
+              )}
+              {member.monthly_history && member.monthly_history.length > 0 && (
+                <details className="rounded-lg bg-surface border border-border-subtle p-2">
+                  <summary className="cursor-pointer font-bold text-text-primary text-[11px]">
+                    Riwayat Konfigurasi Bulanan ({member.monthly_history.length} periode)
+                  </summary>
+                  <div className="mt-2 space-y-1 max-h-36 overflow-y-auto">
+                    {member.monthly_history.map((h) => (
+                      <div key={h.period} className="flex items-center justify-between text-[10px] font-mono border-b border-border-subtle/40 pb-1 last:border-b-0 last:pb-0">
+                        <span className="font-bold text-text-primary">{h.period}</span>
+                        <span className="text-text-secondary">{h.income_status}</span>
+                        <span className="font-bold text-text-primary">
+                          {(h.effective_cap ?? h.monthly_earning_cap ?? 0).toLocaleString('id-ID')} koin
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Hard Cap Akumulasi Saldo Wallet (Per-Member) */}

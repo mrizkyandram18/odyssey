@@ -325,7 +325,7 @@ describe('VideoRecordModal', () => {
       await openCameraAndWait()
       expect(gum).toHaveBeenCalledTimes(1)
       expect(gum.mock.calls[0][0]).toEqual({
-        video: { facingMode: { ideal: 'user' }, width: { ideal: 640, max: 720 }, height: { ideal: 480, max: 1280 } },
+        video: { facingMode: { ideal: 'user' } },
         audio: true,
       })
     })
@@ -455,6 +455,18 @@ describe('VideoRecordModal', () => {
       expect(gum.mock.calls[3][0].video.facingMode).toEqual({ exact: 'environment' })
       // camera still usable for normal recording afterwards
       expect(screen.getByTestId('start-recording-button')).toBeInTheDocument()
+    })
+
+    it('always opens camera in fullscreen without a small-box toggle', async () => {
+      stubCameraWith(async () => okStream())
+      renderModal()
+      await openCameraAndWait()
+
+      expect(screen.getByTestId('camera-fullscreen-container')).toBeInTheDocument()
+      const preview = screen.getByTestId('camera-preview')
+      expect(preview).toBeInTheDocument()
+      expect(preview.className).toContain('object-contain')
+      expect(screen.queryByTestId('toggle-fullscreen-button')).toBeNull()
     })
   })
 })
