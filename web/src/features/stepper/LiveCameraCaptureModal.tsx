@@ -99,11 +99,7 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
       // iOS Safari — front ('user') and rear ('environment') are both correctly resolved.
       // Do NOT fall back to { video: true } here: that silently opens the wrong camera.
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: activeFacing },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        },
+        video: { facingMode: { ideal: activeFacing } },
       })
       streamRef.current = stream
       setIsCameraOpen(true)
@@ -147,11 +143,7 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
       // label sudah ganti. exact melempar OverconstrainedError bila kamera
       // satunya tidak ada — sudah ditangani di catch + fallback di bawah.
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { exact: targetFacing },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        },
+        video: { facingMode: { exact: targetFacing } },
       })
       streamRef.current = newStream
       setActiveFacing(targetFacing)
@@ -175,11 +167,7 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
       // Kembalikan stream lama agar preview tidak hitam/kosong.
       try {
         const fallback = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: activeFacing },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
+          video: { facingMode: { ideal: activeFacing } },
         })
         streamRef.current = fallback
         if (videoRef.current) {

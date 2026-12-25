@@ -149,11 +149,8 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
       // Sama seperti foto langsung: pakai { ideal } agar browser memilih kamera
       // yang diminta tanpa OverconstrainedError, dan JANGAN fallback diam-diam
       // ke kamera yang salah.
-      const isPortrait = typeof window !== 'undefined' && window.innerHeight > window.innerWidth
       const stream: MediaStream = await navigator.mediaDevices.getUserMedia({
-        video: isPortrait
-          ? { facingMode: { ideal: activeFacing }, width: { ideal: 720 }, height: { ideal: 1280 } }
-          : { facingMode: { ideal: activeFacing }, width: { ideal: 640, max: 720 }, height: { ideal: 480, max: 1280 } },
+        video: { facingMode: { ideal: activeFacing } },
         audio: true,
       })
       streamRef.current = stream

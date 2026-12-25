@@ -132,9 +132,7 @@ describe('Camera Facing Configuration', () => {
 
     await screen.findByTestId('capture-button')
     // Uses { ideal } so the browser gracefully picks the right camera without OverconstrainedError
-    expect(getUserMedia).toHaveBeenCalledWith({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    })
+    expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { ideal: 'environment' } } })
   })
 
   it('requests user (front) camera when camera_facing is user', async () => {
@@ -146,9 +144,7 @@ describe('Camera Facing Configuration', () => {
     fireEvent.click(screen.getByTestId('open-camera-button'))
 
     await screen.findByTestId('capture-button')
-    expect(getUserMedia).toHaveBeenCalledWith({
-      video: { facingMode: { ideal: 'user' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    })
+    expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { ideal: 'user' } } })
   })
 
   it('defaults to rear camera (environment) when camera_facing is not configured', async () => {
@@ -161,9 +157,7 @@ describe('Camera Facing Configuration', () => {
     fireEvent.click(screen.getByTestId('open-camera-button'))
 
     await screen.findByTestId('capture-button')
-    expect(getUserMedia).toHaveBeenCalledWith({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    })
+    expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { ideal: 'environment' } } })
   })
 
   it('renders switch camera buttons and toggles between rear and front camera', async () => {
@@ -178,26 +172,20 @@ describe('Camera Facing Configuration', () => {
     await screen.findByTestId('capture-button')
     expect(screen.getByTestId('switch-camera-button')).toBeInTheDocument()
     expect(screen.getByTestId('switch-camera-overlay-button')).toBeInTheDocument()
-    expect(getUserMedia).toHaveBeenCalledWith({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    })
+    expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { ideal: 'environment' } } })
 
     // Click switch camera -> flips to front ('user'). Switch uses { exact }
     // so the browser really changes physical camera instead of silently
     // returning the same one (Android Chrome ignores soft { ideal } hints).
     fireEvent.click(screen.getByTestId('switch-camera-button'))
     await waitFor(() => {
-      expect(getUserMedia).toHaveBeenCalledWith({
-        video: { facingMode: { exact: 'user' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-      })
+      expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { exact: 'user' } } })
     })
 
     // Click switch camera again -> flips back to rear ('environment')
     fireEvent.click(screen.getByTestId('switch-camera-overlay-button'))
     await waitFor(() => {
-      expect(getUserMedia).toHaveBeenCalledWith({
-        video: { facingMode: { exact: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-      })
+      expect(getUserMedia).toHaveBeenCalledWith({ video: { facingMode: { exact: 'environment' } } })
     })
   })
 
@@ -223,12 +211,8 @@ describe('Camera Facing Configuration', () => {
     })
     // failed switch (exact) + fallback restore of the previous rear stream
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(3))
-    expect(getUserMedia.mock.calls[1][0]).toEqual({
-      video: { facingMode: { exact: 'user' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    })
-    expect(getUserMedia.mock.calls[2][0]).toEqual({
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    })
+    expect(getUserMedia.mock.calls[1][0]).toEqual({ video: { facingMode: { exact: 'user' } } })
+    expect(getUserMedia.mock.calls[2][0]).toEqual({ video: { facingMode: { ideal: 'environment' } } })
     // still on rear camera, preview alive, capture still possible
     expect(screen.getByTestId('switch-camera-overlay-button')).toHaveTextContent('Kamera Belakang')
     expect(screen.getByTestId('capture-button')).toBeInTheDocument()

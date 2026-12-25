@@ -325,7 +325,7 @@ describe('VideoRecordModal', () => {
       await openCameraAndWait()
       expect(gum).toHaveBeenCalledTimes(1)
       expect(gum.mock.calls[0][0]).toEqual({
-        video: { facingMode: { ideal: 'user' }, width: { ideal: 640, max: 720 }, height: { ideal: 480, max: 1280 } },
+        video: { facingMode: { ideal: 'user' } },
         audio: true,
       })
     })
