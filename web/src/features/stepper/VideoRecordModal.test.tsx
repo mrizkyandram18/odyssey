@@ -497,4 +497,37 @@ describe('VideoRecordModal', () => {
       expect(preview.className).toContain('scale-x-[-1]')
     })
   })
+
+  describe('inline reference video player', () => {
+    it('renders responsive youtube-nocookie iframe and fallback link when config.reference_video is present', () => {
+      renderModal({
+        config: {
+          camera_only: true,
+          reference_video: {
+            provider: 'youtube',
+            video_id: 'I10DiIIC4XY',
+            url: 'https://www.youtube.com/watch?v=I10DiIIC4XY',
+          },
+          recording: { enabled: true, camera_facing: 'user', max_duration_seconds: 60 },
+        },
+      })
+
+      expect(screen.getByTestId('reference-video-section')).toBeInTheDocument()
+      expect(screen.getByText('Video Referensi')).toBeInTheDocument()
+
+      const iframe = screen.getByTestId('reference-video-iframe') as HTMLIFrameElement
+      expect(iframe.src).toBe('https://www.youtube-nocookie.com/embed/I10DiIIC4XY?rel=0&modestbranding=1&autoplay=0')
+      expect(iframe.getAttribute('allowfullscreen')).not.toBeNull()
+
+      const fallback = screen.getByTestId('reference-video-fallback-link') as HTMLAnchorElement
+      expect(fallback.href).toBe('https://www.youtube.com/watch?v=I10DiIIC4XY')
+      expect(fallback.target).toBe('_blank')
+      expect(fallback.rel).toContain('noopener')
+    })
+
+    it('does not render reference video section when config.reference_video is absent', () => {
+      renderModal()
+      expect(screen.queryByTestId('reference-video-section')).toBeNull()
+    })
+  })
 })

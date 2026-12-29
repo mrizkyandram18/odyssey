@@ -52,6 +52,49 @@ function formatTimer(totalSeconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+function extractYouTubeVideoId(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase()
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.split('/').filter(Boolean)[0] || ''
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      const v = parsed.searchParams.get('v') || ''
+      if (/^[A-Za-z0-9_-]{11}$/.test(v)) return v
+      const parts = parsed.pathname.split('/').filter(Boolean)
+      if ((parts[0] === 'embed' || parts[0] === 'shorts') && /^[A-Za-z0-9_-]{11}$/.test(parts[1] || '')) {
+        return parts[1]
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function getReferenceVideo(config: Record<string, any> | undefined): { videoId: string; embedUrl: string; watchUrl: string } | null {
+  const ref = config?.reference_video
+  const candidate =
+    typeof ref === 'string'
+      ? ref
+      : ref && typeof ref === 'object'
+        ? (ref.video_id || ref.url || '')
+        : ''
+  if (typeof candidate !== 'string' || !candidate) return null
+  const videoId = extractYouTubeVideoId(candidate)
+  if (!videoId) return null
+  return {
+    videoId,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1&autoplay=0`,
+    watchUrl: `https://www.youtube.com/watch?v=${videoId}`,
+  }
+}
+
 export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   task,
   onClose,
@@ -70,6 +113,7 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   const countdownTimerRef = useRef<number | null>(null)
 
   const recordingCfg = task.config?.recording || {}
+  const referenceVideo = getReferenceVideo(task.config as Record<string, any> | undefined)
   const maxDuration = Math.max(1, Math.min(600, Number(recordingCfg.max_duration_seconds) || 60))
   const rawFacing = recordingCfg.camera_facing || 'user'
   const initialFacing: 'user' | 'environment' = rawFacing === 'environment' ? 'environment' : 'user'
@@ -568,6 +612,38 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
                 </div>
 
                 {isRevision && <TaskRevisionBanner adminNotes={task.admin_notes} />}
+
+                {referenceVideo && (
+                  <div
+                    data-testid="reference-video-section"
+                    className="rounded-2xl bg-surface border border-border-subtle p-3.5 space-y-2.5 overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-text-primary">Video Referensi</span>
+                      <a
+                        href={referenceVideo.watchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="reference-video-fallback-link"
+                        className="text-[11px] font-semibold text-accent-magic hover:underline shrink-0"
+                      >
+                        Buka di YouTube
+                      </a>
+                    </div>
+                    <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black border border-border-subtle">
+                      <iframe
+                        data-testid="reference-video-iframe"
+                        src={referenceVideo.embedUrl}
+                        title="Video Referensi"
+                        className="absolute inset-0 w-full h-full"
+                        loading="lazy"
+                        allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        allowFullScreen
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="rounded-2xl bg-surface border border-border-subtle p-4 space-y-3">
                   <div className="flex items-center justify-between">
