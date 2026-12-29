@@ -516,7 +516,7 @@ describe('VideoRecordModal', () => {
       expect(screen.getByText('Video Referensi')).toBeInTheDocument()
 
       const iframe = screen.getByTestId('reference-video-iframe') as HTMLIFrameElement
-      expect(iframe.src).toBe('https://www.youtube-nocookie.com/embed/I10DiIIC4XY?rel=0&modestbranding=1&autoplay=0')
+      expect(iframe.src).toBe('https://www.youtube-nocookie.com/embed/I10DiIIC4XY?controls=1&playsinline=1&autoplay=0&rel=0')
       expect(iframe.getAttribute('allowfullscreen')).not.toBeNull()
 
       const fallback = screen.getByTestId('reference-video-fallback-link') as HTMLAnchorElement

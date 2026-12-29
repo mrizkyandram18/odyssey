@@ -7,6 +7,7 @@ import { tasksApi } from '../../shared/lib/api'
 import { uploadTaskProof } from '../../shared/lib/compress'
 import { isEarningCapError, EARNING_CAP_MESSAGE } from '../../shared/lib/earning'
 import { TaskRevisionBanner } from './TaskRevisionBanner'
+import { useCameraPortraitGuard } from './useCameraPortraitGuard'
 
 interface VideoRecordModalProps {
   task: TaskView
@@ -90,7 +91,7 @@ function getReferenceVideo(config: Record<string, any> | undefined): { videoId: 
   if (!videoId) return null
   return {
     videoId,
-    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1&autoplay=0`,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?controls=1&playsinline=1&autoplay=0&rel=0`,
     watchUrl: `https://www.youtube.com/watch?v=${videoId}`,
   }
 }
@@ -135,6 +136,7 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   const [elapsed, setElapsed] = useState(0)
   const [recordedFile, setRecordedFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const { isMobileLandscape } = useCameraPortraitGuard(isCameraOpen && !previewUrl)
   const [actualMime, setActualMime] = useState<string>('')
   const [uploading, setUploading] = useState(false)
   const isSubmittingRef = useRef(false)
@@ -294,6 +296,12 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
     }
     setIsRecording(false)
   }, [])
+
+  useEffect(() => {
+    if (isMobileLandscape && isRecording) {
+      stopRecording()
+    }
+  }, [isMobileLandscape, isRecording, stopRecording])
 
   const startActualRecording = useCallback(() => {
     if (!streamRef.current) return
@@ -508,6 +516,16 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
           className={`absolute inset-0 w-full h-full object-cover ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
           data-testid="camera-preview"
         />
+        {isMobileLandscape && (
+          <div
+            data-testid="landscape-guard-overlay"
+            className="absolute inset-0 z-30 bg-black/90 backdrop-blur-sm flex items-center justify-center p-6 text-center"
+          >
+            <p className="text-white text-sm font-bold max-w-xs leading-relaxed">
+              Silakan kembalikan HP ke posisi portrait untuk merekam.
+            </p>
+          </div>
+        )}
         {countdown !== null && (
           <div
             data-testid="countdown-overlay"
@@ -564,7 +582,8 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
                 type="button"
                 data-testid="start-recording-button"
                 onClick={handleStartRecording}
-                className="flex-1 py-4 rounded-2xl bg-red-500 hover:bg-red-600 text-white font-extrabold text-base shadow-lg shadow-red-500/30 flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
+                disabled={isMobileLandscape}
+                className="flex-1 py-4 rounded-2xl bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-extrabold text-base shadow-lg shadow-red-500/30 flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
               >
                 <Circle className="w-5 h-5 fill-white" /> Mulai Rekam
               </button>
@@ -636,7 +655,7 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
                         src={referenceVideo.embedUrl}
                         title="Video Referensi"
                         className="absolute inset-0 w-full h-full"
-                        loading="lazy"
+                        loading="eager"
                         allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         referrerPolicy="strict-origin-when-cross-origin"
                         allowFullScreen

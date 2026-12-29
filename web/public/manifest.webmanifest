@@ -4,6 +4,7 @@
   "description": "A cooperative adventure platform for private family groups.",
   "start_url": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#0a0a12",
   "theme_color": "#0a0a12",
   "icons": [
