@@ -462,11 +462,39 @@ describe('VideoRecordModal', () => {
       renderModal()
       await openCameraAndWait()
 
-      expect(screen.getByTestId('camera-fullscreen-container')).toBeInTheDocument()
-      const preview = screen.getByTestId('camera-preview')
+      const container = screen.getByTestId('camera-fullscreen-container')
+      expect(container).toBeInTheDocument()
+      expect(container.parentElement).toBe(document.body)
+      expect(container.className).toContain('fixed')
+      expect(container.className).toContain('inset-0')
+      expect(container.className).toContain('h-[100dvh]')
+
+      // Front camera: edge-to-edge object-cover + mirrored
+      let preview = screen.getByTestId('camera-preview')
       expect(preview).toBeInTheDocument()
-      expect(preview.className).toContain('object-contain')
+      expect(preview.className).toContain('object-cover')
+      expect(preview.className).toContain('scale-x-[-1]')
       expect(screen.queryByTestId('toggle-fullscreen-button')).toBeNull()
+
+      // Switch to rear camera: still fullscreen in document.body, object-cover, unmirrored
+      fireEvent.click(screen.getByTestId('switch-camera-button'))
+      await waitFor(() => {
+        expect(screen.getByTestId('switch-camera-overlay-button')).toHaveTextContent('Kamera Belakang')
+      })
+      preview = screen.getByTestId('camera-preview')
+      expect(screen.getByTestId('camera-fullscreen-container').parentElement).toBe(document.body)
+      expect(preview.className).toContain('object-cover')
+      expect(preview.className).not.toContain('scale-x-[-1]')
+
+      // Switch back to front camera: stays fullscreen + object-cover + mirrored
+      fireEvent.click(screen.getByTestId('switch-camera-overlay-button'))
+      await waitFor(() => {
+        expect(screen.getByTestId('switch-camera-overlay-button')).toHaveTextContent('Kamera Depan')
+      })
+      preview = screen.getByTestId('camera-preview')
+      expect(screen.getByTestId('camera-fullscreen-container').parentElement).toBe(document.body)
+      expect(preview.className).toContain('object-cover')
+      expect(preview.className).toContain('scale-x-[-1]')
     })
   })
 })
