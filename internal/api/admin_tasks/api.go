@@ -504,11 +504,14 @@ func (a *API) HandleUpdateTask(w http.ResponseWriter, r *http.Request, taskID in
 		}
 	}
 
-	// Validate duplicate active step_order for same family/date
-	if _, hasStep := patch["step_order"]; hasStep {
+	// Validate active_date format and handle moving task to another date without step_order collision
+	_, hasStep := patch["step_order"]
+	newDateRaw, hasDate := patch["active_date"]
+	if hasDate || hasStep {
 		var existing []map[string]any
 		_ = json.Unmarshal(tRaw, &existing)
 		var effStep float64
+		var origActiveDate string
 		var effActiveDate string
 		var effIsActive bool = true
 		var effFamilyID string
@@ -517,7 +520,11 @@ func (a *API) HandleUpdateTask(w http.ResponseWriter, r *http.Request, taskID in
 				effStep = v
 			}
 			if v, ok := existing[0]["active_date"].(string); ok {
-				effActiveDate = v
+				origActiveDate = strings.TrimSpace(v)
+				if len(origActiveDate) >= 10 {
+					origActiveDate = origActiveDate[:10]
+				}
+				effActiveDate = origActiveDate
 			}
 			if v, ok := existing[0]["is_active"].(bool); ok {
 				effIsActive = v
@@ -526,16 +533,43 @@ func (a *API) HandleUpdateTask(w http.ResponseWriter, r *http.Request, taskID in
 				effFamilyID = v
 			}
 		}
+		if hasDate {
+			dateStr, ok := newDateRaw.(string)
+			dateStr = strings.TrimSpace(dateStr)
+			if !ok || len(dateStr) != 10 {
+				shared.WriteJSONError(w, "format active_date harus YYYY-MM-DD", http.StatusBadRequest)
+				return
+			}
+			if _, err := time.Parse("2006-01-02", dateStr); err != nil {
+				shared.WriteJSONError(w, "format active_date harus YYYY-MM-DD", http.StatusBadRequest)
+				return
+			}
+			patch["active_date"] = dateStr
+			effActiveDate = dateStr
+		}
 		if v, ok := patch["step_order"].(float64); ok {
 			effStep = v
 		} else if v, ok := patch["step_order"].(int); ok {
 			effStep = float64(v)
 		}
-		if v, ok := patch["active_date"].(string); ok && strings.TrimSpace(v) != "" {
-			effActiveDate = strings.TrimSpace(v)
-		}
 		if v, ok := patch["is_active"].(bool); ok {
 			effIsActive = v
+		}
+		// Auto-assign next free step_order when moving to a different date without specifying step_order
+		if hasDate && !hasStep && effIsActive && effActiveDate != "" && effActiveDate != origActiveDate && strings.TrimSpace(effFamilyID) != "" {
+			maxParams := fmt.Sprintf("family_id=eq.%s&active_date=eq.%s&is_active=eq.true&select=step_order&order=step_order.desc&limit=1", effFamilyID, effActiveDate)
+			nextStep := 1
+			if maxRaw, err := a.client.Get(ctx, "odyssey_tasks", maxParams); err == nil && len(maxRaw) > 2 && strings.TrimSpace(string(maxRaw)) != "[]" {
+				var maxRows []map[string]any
+				_ = json.Unmarshal(maxRaw, &maxRows)
+				if len(maxRows) > 0 {
+					if m, ok := maxRows[0]["step_order"].(float64); ok {
+						nextStep = int(m) + 1
+					}
+				}
+			}
+			patch["step_order"] = nextStep
+			effStep = float64(nextStep)
 		}
 		if effIsActive && effStep > 0 && strings.TrimSpace(effActiveDate) != "" && strings.TrimSpace(effFamilyID) != "" {
 			dupParams := fmt.Sprintf("family_id=eq.%s&active_date=eq.%s&step_order=eq.%d&is_active=eq.true&select=id", effFamilyID, effActiveDate, int(effStep))

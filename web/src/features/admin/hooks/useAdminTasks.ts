@@ -108,6 +108,7 @@ export function useAdminTasks() {
   // Edit modal state
   const [editingTask, setEditingTask] = useState<TaskView | null>(null)
   const [editTaskForm, setEditTaskForm] = useState<{
+    active_date: string
     title: string
     description: string
     task_type: TaskView['task_type']
@@ -137,6 +138,7 @@ export function useAdminTasks() {
     endorsement_label: string
     config: Record<string, any>
   }>({
+    active_date: selectedDate,
     title: '',
     description: '',
     task_type: 'VIDEO',
@@ -382,6 +384,9 @@ export function useAdminTasks() {
     const rec = (cfg.recording || {}) as Record<string, any>
     const isRecording = Boolean(rec.enabled)
     setEditTaskForm({
+      active_date: typeof (task as any).active_date === 'string' && (task as any).active_date.length >= 10
+        ? (task as any).active_date.slice(0, 10)
+        : selectedDate,
       title: task.title,
       description: task.description || '',
       task_type: task.task_type as TaskView['task_type'],
@@ -455,6 +460,13 @@ export function useAdminTasks() {
         reward_coins: editTaskForm.reward_coins,
         reward_xp: editTaskForm.reward_xp || 100,
         config,
+      }
+      const origDate =
+        typeof (editingTask as any).active_date === 'string' && (editingTask as any).active_date.length >= 10
+          ? (editingTask as any).active_date.slice(0, 10)
+          : selectedDate
+      if (editTaskForm.active_date && editTaskForm.active_date !== origDate) {
+        patch.active_date = editTaskForm.active_date
       }
       await adminTasksApi.updateTask(editingTask.id, patch)
       closeEditModal()

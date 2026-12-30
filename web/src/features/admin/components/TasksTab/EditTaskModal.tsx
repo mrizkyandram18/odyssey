@@ -4,6 +4,7 @@ import { X, Edit3, Play, HelpCircle, Camera, FileText, PenLine, Gamepad2 } from 
 import type { TaskView, TaskType } from '../../../../shared/types'
 
 export interface EditTaskFormState {
+  active_date: string
   title: string
   description: string
   task_type: TaskType
@@ -124,6 +125,24 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
 
           {/* Form */}
           <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+            {/* Tanggal Aktif (Pindah Tanggal) */}
+            <div className="space-y-1">
+              <label htmlFor="edit-task-date" className="text-xs font-bold text-text-secondary">
+                Tanggal Aktif Tugas
+              </label>
+              <input
+                id="edit-task-date"
+                data-testid="edit-task-date-input"
+                type="date"
+                value={form.active_date}
+                onChange={(e) => setForm({ ...form, active_date: e.target.value })}
+                className="w-full p-2.5 rounded-xl bg-surface border border-border-subtle text-xs sm:text-sm text-text-primary focus:outline-none focus:border-accent-magic"
+              />
+              <p className="text-[11px] text-text-secondary">
+                Ubah tanggal untuk memindahkan tugas ini ke hari lain (urutan di tanggal tujuan otomatis disesuaikan).
+              </p>
+            </div>
+
             {/* Judul */}
             <div className="space-y-1">
               <label className="text-xs font-bold text-text-secondary">
