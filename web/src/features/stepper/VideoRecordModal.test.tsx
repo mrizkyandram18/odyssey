@@ -467,7 +467,8 @@ describe('VideoRecordModal', () => {
       expect(container.parentElement).toBe(document.body)
       expect(container.className).toContain('fixed')
       expect(container.className).toContain('inset-0')
-      expect(container.className).toContain('h-[100dvh]')
+      expect(container.style.width).toBe('100%')
+      expect(container.style.height).toBe('100%')
 
       // Front camera: edge-to-edge object-cover + mirrored
       let preview = screen.getByTestId('camera-preview')

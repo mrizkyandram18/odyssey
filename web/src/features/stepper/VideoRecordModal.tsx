@@ -457,7 +457,8 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   const fullscreenCameraOverlay = isCameraOpen && !previewUrl ? (
     <div
       data-testid="camera-fullscreen-container"
-      className="fixed inset-0 z-[100] w-screen h-[100dvh] bg-black overflow-hidden flex flex-col select-none"
+      className="fixed inset-0 z-[100] bg-black overflow-hidden flex flex-col select-none"
+      style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%' }}
     >
       {/* Top overlay bar */}
       <div
