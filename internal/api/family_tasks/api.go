@@ -1148,6 +1148,111 @@ func (a *API) HandleSetEndorsementConsent(w http.ResponseWriter, r *http.Request
 	})
 }
 
+func (a *API) HandleDeferTask(w http.ResponseWriter, r *http.Request, taskID int64) {
+	ctx := r.Context()
+	claims, ok := auth.ClaimsFromContext(ctx)
+	if !ok || claims == nil {
+		shared.WriteUnauthorized(w)
+		return
+	}
+	uid := claims.UID
+
+	tRaw, err := a.client.Get(ctx, "odyssey_tasks", fmt.Sprintf("id=eq.%d", taskID))
+	if err != nil || len(tRaw) == 0 || strings.TrimSpace(string(tRaw)) == "[]" {
+		shared.WriteJSONError(w, "tugas tidak ditemukan", http.StatusNotFound)
+		return
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(tRaw, &rows); err != nil || len(rows) == 0 {
+		shared.WriteJSONError(w, "tugas tidak ditemukan", http.StatusNotFound)
+		return
+	}
+	t := rows[0]
+
+	isActive, _ := t["is_active"].(bool)
+	if !isActive {
+		shared.WriteJSONError(w, "tugas sudah tidak aktif", http.StatusBadRequest)
+		return
+	}
+	famID, _ := t["family_id"].(string)
+	if claims.FamilyID != "" && famID != "" && famID != claims.FamilyID {
+		shared.WriteJSONError(w, "akses ditolak", http.StatusForbidden)
+		return
+	}
+	scope, _ := t["target_scope"].(string)
+	targetUID, _ := t["target_user_uid"].(string)
+	if scope == "USER" && targetUID != uid {
+		shared.WriteJSONError(w, "tugas ini bukan untuk akun Anda", http.StatusForbidden)
+		return
+	}
+
+	cfg := map[string]any{}
+	if existingCfg, ok := t["config"].(map[string]any); ok && existingCfg != nil {
+		for k, v := range existingCfg {
+			cfg[k] = v
+		}
+	}
+	allowDefer, _ := cfg["allow_defer_to_tomorrow"].(bool)
+	if !allowDefer {
+		shared.WriteJSONError(w, "tugas ini tidak dapat dipindahkan ke besok oleh anggota", http.StatusBadRequest)
+		return
+	}
+
+	subRaw, _ := a.client.Get(ctx, "odyssey_task_submissions", fmt.Sprintf("task_id=eq.%d&user_uid=eq.%s&select=id&limit=1", taskID, uid))
+	if len(subRaw) > 2 && strings.TrimSpace(string(subRaw)) != "[]" {
+		shared.WriteJSONError(w, "tugas sudah memiliki submission sehingga tidak dapat dipindahkan", http.StatusBadRequest)
+		return
+	}
+
+	origDate, _ := t["active_date"].(string)
+	if len(origDate) >= 10 {
+		origDate = origDate[:10]
+	}
+	parsedDate, err := time.Parse("2006-01-02", origDate)
+	if err != nil {
+		shared.WriteJSONError(w, "tanggal tugas tidak valid", http.StatusInternalServerError)
+		return
+	}
+	nextDate := parsedDate.AddDate(0, 0, 1).Format("2006-01-02")
+
+	maxParams := fmt.Sprintf("family_id=eq.%s&active_date=eq.%s&is_active=eq.true&select=step_order&order=step_order.desc&limit=1", famID, nextDate)
+	nextStep := 1
+	if maxRaw, err := a.client.Get(ctx, "odyssey_tasks", maxParams); err == nil && len(maxRaw) > 2 && strings.TrimSpace(string(maxRaw)) != "[]" {
+		var maxRows []map[string]any
+		_ = json.Unmarshal(maxRaw, &maxRows)
+		if len(maxRows) > 0 {
+			if m, ok := maxRows[0]["step_order"].(float64); ok {
+				nextStep = int(m) + 1
+			}
+		}
+	}
+
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	cfg["allow_defer_to_tomorrow"] = false
+	cfg["deferred_from_date"] = origDate
+	cfg["deferred_by_uid"] = uid
+	cfg["deferred_at"] = nowStr
+
+	patch := map[string]any{
+		"active_date": nextDate,
+		"step_order":  nextStep,
+		"config":      cfg,
+	}
+	if _, err := a.client.Mutate(ctx, http.MethodPatch, "odyssey_tasks", patch, fmt.Sprintf("id=eq.%d", taskID)); err != nil {
+		shared.WriteJSONError(w, "gagal memindahkan tugas ke besok: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	shared.WriteJSON(w, http.StatusOK, map[string]any{
+		"success":            true,
+		"task_id":            taskID,
+		"active_date":        nextDate,
+		"deferred_from_date": origDate,
+		"step_order":         nextStep,
+		"deferred_at":        nowStr,
+	})
+}
+
 func (a *API) Handler(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	if r.Method == http.MethodGet && path == "/api/tasks/today" {
@@ -1160,6 +1265,15 @@ func (a *API) Handler(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost && path == "/api/tasks/upload" {
 		a.HandleUploadProof(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && strings.HasPrefix(path, "/api/tasks/") && strings.HasSuffix(path, "/defer") {
+		taskIDStr := strings.TrimSuffix(strings.TrimPrefix(path, "/api/tasks/"), "/defer")
+		if taskID, err := strconv.ParseInt(taskIDStr, 10, 64); err == nil && taskID > 0 {
+			a.HandleDeferTask(w, r, taskID)
+			return
+		}
+		shared.WriteJSONError(w, "invalid task id", http.StatusBadRequest)
 		return
 	}
 	if r.Method == http.MethodPost && strings.HasPrefix(path, "/api/tasks/") && strings.HasSuffix(path, "/submit") {

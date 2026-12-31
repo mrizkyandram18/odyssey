@@ -169,6 +169,11 @@ export const tasksApi = {
     ),
   submit: (taskId: number, data: { submission_type?: string; answers?: Record<string, any>; payload?: Record<string, any> }) =>
     apiClient.post<SubmitTaskResponse>(`/api/tasks/${taskId}/submit`, data),
+  defer: (taskId: number) =>
+    apiClient.post<{ success: boolean; task_id: number; active_date: string; deferred_from_date: string; step_order: number; deferred_at: string }>(
+      `/api/tasks/${taskId}/defer`,
+      {}
+    ),
 }
 
 export const rewardsApi = {

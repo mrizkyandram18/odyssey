@@ -340,6 +340,16 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
                           task.target_user_uid}
                       </span>
                     )}
+                    {typeof (task.config as Record<string, any> | undefined)?.deferred_from_date === 'string' && (
+                      <span
+                        data-testid={`admin-deferred-badge-${task.id}`}
+                        className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/25"
+                      >
+                        ⏭️ Dipindahkan oleh user dari{' '}
+                        {String((task.config as Record<string, any>).deferred_from_date).slice(8, 10)}/
+                        {String((task.config as Record<string, any>).deferred_from_date).slice(5, 7)}
+                      </span>
+                    )}
                   </div>
                   {task.description && (
                     <p className="text-[11px] text-text-secondary truncate max-w-md">

@@ -139,6 +139,8 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   const { isMobileLandscape } = useCameraPortraitGuard(isCameraOpen && !previewUrl)
   const [actualMime, setActualMime] = useState<string>('')
   const [uploading, setUploading] = useState(false)
+  const [deferring, setDeferring] = useState(false)
+  const canDeferToTomorrow = Boolean((task.config as Record<string, any> | undefined)?.allow_defer_to_tomorrow) && !isRevision && !isAlreadyDone
   const isSubmittingRef = useRef(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(isAlreadyDone)
@@ -454,6 +456,21 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
     onClose()
   }
 
+  const handleDeferToTomorrow = async () => {
+    if (deferring || isRequesting || uploading) return
+    setDeferring(true)
+    setErrorMessage(null)
+    try {
+      await tasksApi.defer(task.id)
+      onSuccess()
+      onClose()
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Gagal memindahkan tugas ke besok.')
+    } finally {
+      setDeferring(false)
+    }
+  }
+
   const fullscreenCameraOverlay = isCameraOpen && !previewUrl ? (
     <div
       data-testid="camera-fullscreen-container"
@@ -721,16 +738,29 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
                     <span>Perangkat/browser Anda tidak mendukung perekaman video langsung. Gunakan Chrome/Safari terbaru di HP Anda.</span>
                   </div>
                 ) : !previewUrl ? (
-                  <button
-                    type="button"
-                    data-testid="open-camera-button"
-                    onClick={handleOpenCamera}
-                    disabled={isRequesting}
-                    className="w-full py-4 rounded-2xl bg-accent-magic text-white font-bold shadow-lg shadow-accent-magic/30 hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2"
-                  >
-                    <Video className="w-5 h-5" />
-                    {isRequesting ? 'Membuka Kamera...' : isRevision ? 'Rekam Video Ulang' : 'Buka Kamera'}
-                  </button>
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      data-testid="open-camera-button"
+                      onClick={handleOpenCamera}
+                      disabled={isRequesting || deferring}
+                      className="w-full py-4 rounded-2xl bg-accent-magic text-white font-bold shadow-lg shadow-accent-magic/30 hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      <Video className="w-5 h-5" />
+                      {isRequesting ? 'Membuka Kamera...' : isRevision ? 'Rekam Video Ulang' : 'Buka Kamera'}
+                    </button>
+                    {canDeferToTomorrow && (
+                      <button
+                        type="button"
+                        data-testid="defer-task-button"
+                        onClick={handleDeferToTomorrow}
+                        disabled={deferring || isRequesting}
+                        className="w-full py-3 rounded-2xl bg-surface border border-border-subtle text-text-secondary hover:text-text-primary hover:bg-surface-elevated font-bold text-xs disabled:opacity-50 cursor-pointer transition-colors"
+                      >
+                        {deferring ? 'Memindahkan ke Besok...' : '⏭️ Kerjakan Besok'}
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <div className="space-y-3">
                     <div className="relative aspect-[4/3] w-full max-w-[360px] mx-auto rounded-2xl overflow-hidden border-2 border-accent-magic bg-black">
