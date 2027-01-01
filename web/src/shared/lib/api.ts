@@ -251,6 +251,8 @@ export const adminTasksApi = {
     }
   ) => apiClient.post<BatchDuplicateResponse>(`/api/admin/tasks/${id}/duplicate`, payload),
   deleteTask: (id: number) => apiClient.delete<{ status: string }>(`/api/admin/tasks/${id}`),
+  notifyTask: (id: number) =>
+    apiClient.post<{ success: boolean; sent_count: number; target_scope: string }>(`/api/admin/tasks/${id}/notify`, {}),
   reorderTasks: (taskIds: (number | string)[]) => apiClient.patch<TaskView[]>(`/api/admin/tasks/reorder`, { taskIds }),
   getSubmissions: (params?: string | { status?: string; page?: number; limit?: number }) => {
     const q = new URLSearchParams()

@@ -376,9 +376,9 @@ func (a *API) HandleCreateTask(w http.ResponseWriter, r *http.Request) {
 	w.Write(raw)
 }
 
-func (a *API) notifyTaskCreated(ctx context.Context, familyID, targetScope, targetUID, taskTitle, activeDate string, coins int, isActive bool) {
+func (a *API) notifyTaskCreated(ctx context.Context, familyID, targetScope, targetUID, taskTitle, activeDate string, coins int, isActive bool) int {
 	if a.pushNotifier == nil || !isActive {
-		return
+		return 0
 	}
 	loc, err := time.LoadLocation("Asia/Jakarta")
 	if err != nil {
@@ -399,27 +399,29 @@ func (a *API) notifyTaskCreated(ctx context.Context, familyID, targetScope, targ
 
 	if targetScope == "USER" {
 		if targetUID == "" {
-			return
+			return 0
 		}
 		if err := a.pushNotifier.SendToUser(ctx, targetUID, notif); err != nil {
 			log.Printf("push: task notification not sent for uid %q: %v", targetUID, err)
+			return 0
 		}
-		return
+		return 1
 	}
 
 	if familyID == "" {
-		return
+		return 0
 	}
 	raw, err := a.client.Get(ctx, "odyssey_user_profiles", fmt.Sprintf("family_id=eq.%s&is_active=eq.true&role=eq.MEMBER&select=uid", familyID))
 	if err != nil || len(raw) == 0 {
-		return
+		return 0
 	}
 	var members []struct {
 		UID string `json:"uid"`
 	}
 	if err := json.Unmarshal(raw, &members); err != nil {
-		return
+		return 0
 	}
+	sent := 0
 	for _, m := range members {
 		uid := strings.TrimSpace(m.UID)
 		if uid == "" {
@@ -427,8 +429,61 @@ func (a *API) notifyTaskCreated(ctx context.Context, familyID, targetScope, targ
 		}
 		if err := a.pushNotifier.SendToUser(ctx, uid, notif); err != nil {
 			log.Printf("push: task notification not sent for uid %q: %v", uid, err)
+			continue
 		}
+		sent++
 	}
+	return sent
+}
+
+func (a *API) HandleNotifyTask(w http.ResponseWriter, r *http.Request, taskID int64) {
+	claims, ok := a.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if a.pushNotifier == nil {
+		shared.WriteJSONError(w, "layanan push notification belum dikonfigurasi", http.StatusServiceUnavailable)
+		return
+	}
+	ctx := r.Context()
+	raw, err := a.client.Get(ctx, "odyssey_tasks", fmt.Sprintf("id=eq.%d&select=id,family_id,title,reward_coins,active_date,target_scope,target_user_uid,is_active", taskID))
+	if err != nil || len(raw) <= 2 {
+		shared.WriteJSONError(w, "task not found", http.StatusNotFound)
+		return
+	}
+	var rows []struct {
+		ID            int64  `json:"id"`
+		FamilyID      string `json:"family_id"`
+		Title         string `json:"title"`
+		RewardCoins   int    `json:"reward_coins"`
+		ActiveDate    string `json:"active_date"`
+		TargetScope   string `json:"target_scope"`
+		TargetUserUID string `json:"target_user_uid"`
+		IsActive      bool   `json:"is_active"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil || len(rows) == 0 {
+		shared.WriteJSONError(w, "task not found", http.StatusNotFound)
+		return
+	}
+	task := rows[0]
+	if claims.FamilyID != "" && task.FamilyID != "" && task.FamilyID != claims.FamilyID {
+		shared.WriteJSONError(w, "akses ditolak: tugas bukan milik keluarga Anda", http.StatusForbidden)
+		return
+	}
+	if !task.IsActive {
+		shared.WriteJSONError(w, "tugas tidak aktif", http.StatusBadRequest)
+		return
+	}
+	scope := strings.ToUpper(strings.TrimSpace(task.TargetScope))
+	if scope == "" {
+		scope = "ALL"
+	}
+	sent := a.notifyTaskCreated(ctx, task.FamilyID, scope, strings.TrimSpace(task.TargetUserUID), task.Title, task.ActiveDate, task.RewardCoins, task.IsActive)
+	shared.WriteJSON(w, http.StatusOK, map[string]any{
+		"success":      true,
+		"sent_count":   sent,
+		"target_scope": scope,
+	})
 }
 
 func (a *API) HandleUpdateTask(w http.ResponseWriter, r *http.Request, taskID int64) {
@@ -1486,6 +1541,14 @@ func (a *API) Handler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.HasPrefix(path, "/api/admin/tasks/") {
+		if strings.HasSuffix(path, "/notify") && r.Method == http.MethodPost {
+			subPath := strings.TrimPrefix(path, "/api/admin/tasks/")
+			taskIDStr := strings.TrimSuffix(subPath, "/notify")
+			if taskID, err := strconv.ParseInt(taskIDStr, 10, 64); err == nil {
+				a.HandleNotifyTask(w, r, taskID)
+				return
+			}
+		}
 		if strings.HasSuffix(path, "/duplicate") && r.Method == http.MethodPost {
 			subPath := strings.TrimPrefix(path, "/api/admin/tasks/")
 			taskIDStr := strings.TrimSuffix(subPath, "/duplicate")

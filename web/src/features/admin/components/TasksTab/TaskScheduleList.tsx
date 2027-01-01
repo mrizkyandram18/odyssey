@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react'
-import { Calendar, Plus, FileText, Edit3, Copy, Trash2, RefreshCw, GripVertical, CalendarPlus, CheckCircle2, X } from 'lucide-react'
+import { Calendar, Plus, FileText, Edit3, Copy, Trash2, RefreshCw, GripVertical, CalendarPlus, CheckCircle2, X, Bell } from 'lucide-react'
 import { useAdminTasks } from '../../hooks/useAdminTasks'
 import { adminTasksApi } from '../../../../shared/lib/api'
 import { TaskTypeBadge } from '../shared/TaskTypeBadge'
@@ -104,6 +104,29 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
     setBatchSelectedDates((prev) =>
       prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort()
     )
+  }
+
+  const [notifyingTaskId, setNotifyingTaskId] = useState<number | null>(null)
+  const [notifyFeedback, setNotifyFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+
+  const handleNotifyTask = async (task: TaskView) => {
+    if (notifyingTaskId !== null) return
+    setNotifyingTaskId(task.id)
+    setNotifyFeedback(null)
+    try {
+      const res = await adminTasksApi.notifyTask(task.id)
+      setNotifyFeedback({
+        type: 'ok',
+        text: `Notifikasi "${task.title}" terkirim ke ${res.sent_count} target.`,
+      })
+    } catch (err: any) {
+      setNotifyFeedback({
+        type: 'err',
+        text: err?.message || 'Gagal mengirim push notifikasi.',
+      })
+    } finally {
+      setNotifyingTaskId(null)
+    }
   }
 
   const submitBatchDuplicate = async () => {
@@ -418,6 +441,17 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
 
                   <button
                     type="button"
+                    onClick={() => handleNotifyTask(task)}
+                    disabled={notifyingTaskId === task.id}
+                    aria-label={`Kirim push notifikasi ${task.title}`}
+                    title="Kirim Push Notifikasi"
+                    className="p-1.5 rounded-lg bg-surface border border-border-subtle text-amber-600 hover:bg-amber-500/10 active:scale-95 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleDuplicateTask(task.id)}
                     aria-label={`Duplikasi tugas ${task.title}`}
                     title="Duplikasi Tugas"
@@ -439,6 +473,26 @@ export const TaskScheduleList: React.FC<TaskScheduleListProps> = ({ members = []
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {notifyFeedback && (
+        <div
+          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+            notifyFeedback.type === 'ok'
+              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+              : 'bg-status-error/10 border-status-error/25 text-status-error'
+          }`}
+        >
+          <span className="min-w-0 break-words">{notifyFeedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotifyFeedback(null)}
+            className="p-0.5 rounded hover:bg-black/5 shrink-0 cursor-pointer"
+            aria-label="Tutup pesan notifikasi"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
