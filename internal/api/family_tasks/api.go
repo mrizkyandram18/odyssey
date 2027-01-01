@@ -760,6 +760,17 @@ func (a *API) HandleSubmit(w http.ResponseWriter, r *http.Request) {
 					answers["final_balance"] = finalBalance
 					answers["score"] = 100
 				}
+			} else {
+				gameName, _ := targetTask.Config["game"].(string)
+				normGame := strings.ToUpper(strings.TrimSpace(gameName))
+				if normGame == "MEMORY" || normGame == "MEMORY_MATCH" {
+					recomputedScore, err := validateAndScoreMemoryGame(targetTask.Config, answers)
+					if err != nil {
+						shared.WriteJSONError(w, "hasil permainan tidak valid: "+err.Error(), http.StatusBadRequest)
+						return
+					}
+					answers["score"] = recomputedScore
+				}
 			}
 		}
 
