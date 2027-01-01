@@ -1401,8 +1401,76 @@ func (a *API) HandleVerifySubmission(w http.ResponseWriter, r *http.Request, sub
 		return
 	}
 
+	a.notifySubmissionVerified(ctx, subID, req.Status, req.Notes)
+
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(rpcRes)
+}
+
+func (a *API) notifySubmissionVerified(ctx context.Context, subID int64, status string, notes string) {
+	if a.pushNotifier == nil {
+		return
+	}
+	subRaw, err := a.client.Get(ctx, "odyssey_task_submissions", fmt.Sprintf("id=eq.%d&select=user_uid,task_id", subID))
+	if err != nil || len(subRaw) <= 2 {
+		return
+	}
+	var subs []struct {
+		UserUID string `json:"user_uid"`
+		TaskID  int64  `json:"task_id"`
+	}
+	if err := json.Unmarshal(subRaw, &subs); err != nil || len(subs) == 0 {
+		return
+	}
+	uid := strings.TrimSpace(subs[0].UserUID)
+	taskID := subs[0].TaskID
+	if uid == "" || taskID <= 0 {
+		return
+	}
+
+	taskTitle := "Tugas"
+	coins := 0
+	if tRaw, err := a.client.Get(ctx, "odyssey_tasks", fmt.Sprintf("id=eq.%d&select=title,reward_coins", taskID)); err == nil && len(tRaw) > 2 {
+		var tasks []struct {
+			Title       string `json:"title"`
+			RewardCoins int    `json:"reward_coins"`
+		}
+		if err := json.Unmarshal(tRaw, &tasks); err == nil && len(tasks) > 0 {
+			if strings.TrimSpace(tasks[0].Title) != "" {
+				taskTitle = strings.TrimSpace(tasks[0].Title)
+			}
+			coins = tasks[0].RewardCoins
+		}
+	}
+
+	var notifTitle, notifBody string
+	switch status {
+	case "APPROVED":
+		notifTitle = "Tugas Disetujui! 🎉"
+		if coins > 0 {
+			notifBody = fmt.Sprintf("%s disetujui (+%d Koin).", taskTitle, coins)
+		} else {
+			notifBody = fmt.Sprintf("%s telah disetujui admin.", taskTitle)
+		}
+	case "REJECTED":
+		notifTitle = "Perlu Revisi 🔄"
+		trimmedNotes := strings.TrimSpace(notes)
+		if trimmedNotes != "" {
+			runes := []rune(trimmedNotes)
+			if len(runes) > 140 {
+				trimmedNotes = string(runes[:140]) + "…"
+			}
+			notifBody = fmt.Sprintf("%s: %s", taskTitle, trimmedNotes)
+		} else {
+			notifBody = fmt.Sprintf("%s perlu diperbaiki. Cek catatan revisi dari admin.", taskTitle)
+		}
+	default:
+		return
+	}
+
+	if err := a.pushNotifier.SendToUser(ctx, uid, push.Notification{Title: notifTitle, Body: notifBody, URL: "/#/"}); err != nil {
+		log.Printf("push: submission notification not sent for uid %q (sub=%d): %v", uid, subID, err)
+	}
 }
 
 func (a *API) HandleEditSubmission(w http.ResponseWriter, r *http.Request, subID int64) {

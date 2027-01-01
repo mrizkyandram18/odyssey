@@ -2,6 +2,12 @@
     "installCommand": "cd web && npm ci",
     "buildCommand": "cd web && npm run build",
     "outputDirectory": "web/dist",
+    "crons": [
+        {
+            "path": "/api/cron/daily-reminder",
+            "schedule": "0 12 * * *"
+        }
+    ],
     "rewrites": [
         { "source": "/api/(.*)", "destination": "/api" },
         { "source": "/metrics", "destination": "/api" },
