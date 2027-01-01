@@ -293,6 +293,24 @@ func (a *API) HandleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	w.Write(raw)
 }
 
+func extractRPCErrorMessage(err error) string {
+	if err == nil {
+		return "kesalahan tidak diketahui"
+	}
+	raw := strings.TrimSpace(err.Error())
+	if start := strings.Index(raw, "{"); start != -1 {
+		if end := strings.LastIndex(raw, "}"); end > start {
+			var payload struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal([]byte(raw[start:end+1]), &payload) == nil && strings.TrimSpace(payload.Message) != "" {
+				return strings.TrimSpace(payload.Message)
+			}
+		}
+	}
+	return raw
+}
+
 func formatThousand(n int) string {
 	in := strconv.Itoa(n)
 	out := ""
@@ -420,7 +438,7 @@ func (a *API) HandleRedeem(w http.ResponseWriter, r *http.Request) {
 		"p_reward_id":    req.RewardID,
 	})
 	if err != nil {
-		shared.WriteJSONError(w, "gagal mengajukan penukaran: "+err.Error(), http.StatusBadRequest)
+		shared.WriteJSONError(w, "gagal mengajukan penukaran: "+extractRPCErrorMessage(err), http.StatusBadRequest)
 		return
 	}
 

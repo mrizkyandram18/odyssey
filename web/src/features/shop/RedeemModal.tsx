@@ -25,6 +25,25 @@ function maskDestinationNumber(val: string): string {
   return `${start}${stars}${end}`
 }
 
+function formatClaimErrorMessage(raw?: string | null): string {
+  const fallback = 'Gagal mengajukan klaim penukaran.'
+  if (!raw) return fallback
+  const trimmed = raw.trim()
+  const jsonStart = trimmed.indexOf('{')
+  const jsonEnd = trimmed.lastIndexOf('}')
+  if (jsonStart !== -1 && jsonEnd > jsonStart) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1)) as { message?: string }
+      if (typeof parsed.message === 'string' && parsed.message.trim()) {
+        return parsed.message.trim()
+      }
+    } catch {
+      // fall through to raw message
+    }
+  }
+  return trimmed || fallback
+}
+
 export const RedeemModal: React.FC<RedeemModalProps> = ({
   userCoins,
   conversionRate,
@@ -132,7 +151,7 @@ export const RedeemModal: React.FC<RedeemModalProps> = ({
         setStep('form')
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'Gagal mengajukan klaim penukaran.')
+      setErrorMessage(formatClaimErrorMessage(err?.message))
       setStep('form')
     } finally {
       setSubmitting(false)
@@ -381,9 +400,9 @@ export const RedeemModal: React.FC<RedeemModalProps> = ({
               </div>
 
               {errorMessage && (
-                <div className="p-3 rounded-xl bg-status-error/15 border border-status-error/30 text-status-error text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorMessage}</span>
+                <div className="p-3 rounded-xl bg-status-error/15 border border-status-error/30 text-status-error text-xs flex items-start gap-2 overflow-hidden">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{errorMessage}</span>
                 </div>
               )}
 
@@ -437,9 +456,9 @@ export const RedeemModal: React.FC<RedeemModalProps> = ({
               </div>
 
               {errorMessage && (
-                <div className="p-3 rounded-xl bg-status-error/15 border border-status-error/30 text-status-error text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorMessage}</span>
+                <div className="p-3 rounded-xl bg-status-error/15 border border-status-error/30 text-status-error text-xs flex items-start gap-2 overflow-hidden">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">{errorMessage}</span>
                 </div>
               )}
 
