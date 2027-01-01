@@ -91,6 +91,7 @@ func BuildHandler() (*Server, error) {
 	}, pushStore)
 	if pushSenderErr == nil {
 		shopAPI.SetPushNotifier(pushSender)
+		adminTasksAPI.SetPushNotifier(pushSender)
 	}
 
 	secCfg := shared.DefaultSecurityConfig()

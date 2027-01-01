@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"sort"
@@ -14,13 +15,23 @@ import (
 
 	"odyssey/pkg/auth"
 	"odyssey/pkg/db"
+	"odyssey/pkg/push"
 	"odyssey/pkg/shared"
 	"odyssey/pkg/tasks"
 )
 
+type TaskNotifier interface {
+	SendToUser(ctx context.Context, uid string, n push.Notification) error
+}
+
 type API struct {
-	client db.SupabaseClient
-	engine *tasks.Engine
+	client       db.SupabaseClient
+	engine       *tasks.Engine
+	pushNotifier TaskNotifier
+}
+
+func (a *API) SetPushNotifier(n TaskNotifier) {
+	a.pushNotifier = n
 }
 
 // countCapableClient is optionally implemented by the Supabase client to
@@ -358,9 +369,66 @@ func (a *API) HandleCreateTask(w http.ResponseWriter, r *http.Request) {
 		shared.WriteJSONError(w, "gagal membuat tugas: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	a.notifyTaskCreated(ctx, claims.FamilyID, targetScope, targetUID, req.Title, req.ActiveDate, req.RewardCoins, req.IsActive)
+
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	w.Write(raw)
+}
+
+func (a *API) notifyTaskCreated(ctx context.Context, familyID, targetScope, targetUID, taskTitle, activeDate string, coins int, isActive bool) {
+	if a.pushNotifier == nil || !isActive {
+		return
+	}
+	loc, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		loc = time.FixedZone("WIB", 7*3600)
+	}
+	today := time.Now().In(loc).Format("2006-01-02")
+	trimmedDate := strings.TrimSpace(activeDate)
+	title := "Tugas Baru Tersedia! 🎯"
+	body := strings.TrimSpace(taskTitle)
+	if coins > 0 {
+		body = fmt.Sprintf("%s (+%d Koin)", body, coins)
+	}
+	if trimmedDate != "" && trimmedDate != today {
+		title = "Tugas Baru Dijadwalkan 📅"
+		body = fmt.Sprintf("%s • %s", body, trimmedDate)
+	}
+	notif := push.Notification{Title: title, Body: body, URL: "/#/"}
+
+	if targetScope == "USER" {
+		if targetUID == "" {
+			return
+		}
+		if err := a.pushNotifier.SendToUser(ctx, targetUID, notif); err != nil {
+			log.Printf("push: task notification not sent for uid %q: %v", targetUID, err)
+		}
+		return
+	}
+
+	if familyID == "" {
+		return
+	}
+	raw, err := a.client.Get(ctx, "odyssey_user_profiles", fmt.Sprintf("family_id=eq.%s&is_active=eq.true&role=eq.MEMBER&select=uid", familyID))
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var members []struct {
+		UID string `json:"uid"`
+	}
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return
+	}
+	for _, m := range members {
+		uid := strings.TrimSpace(m.UID)
+		if uid == "" {
+			continue
+		}
+		if err := a.pushNotifier.SendToUser(ctx, uid, notif); err != nil {
+			log.Printf("push: task notification not sent for uid %q: %v", uid, err)
+		}
+	}
 }
 
 func (a *API) HandleUpdateTask(w http.ResponseWriter, r *http.Request, taskID int64) {
