@@ -41,6 +41,7 @@ func (a *API) HandleDailyReminderCron(w http.ResponseWriter, r *http.Request) {
 		shared.WriteJSONError(w, "gagal menjalankan pengingat harian: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	a.FlushPushOutbox(r.Context(), 25)
 	shared.WriteJSON(w, http.StatusOK, res)
 }
 

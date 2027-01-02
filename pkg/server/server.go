@@ -196,6 +196,7 @@ func BuildHandler() (*Server, error) {
 	mux.HandleFunc("/api/push", secure(mw.RequireAuth(push.Handler)))
 	mux.HandleFunc("/api/push/", secure(mw.RequireAuth(push.Handler)))
 	mux.HandleFunc("/api/cron/daily-reminder", secure(adminTasksAPI.HandleDailyReminderCron))
+	mux.HandleFunc("/api/cron/push-outbox", secure(adminTasksAPI.HandlePushOutboxCron))
 
 	// Core Family Daily Tasks
 	mux.HandleFunc("/api/tasks", secure(mw.RequireAuth(familyTasksAPI.Handler)))

@@ -22,6 +22,7 @@ var allowedTables = map[string]bool{
 	"odyssey_coin_transactions":              true,
 	"odyssey_push_subscriptions":             true,
 	"odyssey_push_logs":                      true,
+	"odyssey_push_outbox":                    true,
 	"odyssey_schema_version":                 true,
 	"odyssey_system_config":                  true,
 	"odyssey_user_payout_config":             true,
