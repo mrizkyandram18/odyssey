@@ -325,7 +325,7 @@ describe('VideoRecordModal', () => {
       await openCameraAndWait()
       expect(gum).toHaveBeenCalledTimes(1)
       expect(gum.mock.calls[0][0]).toEqual({
-        video: { facingMode: { ideal: 'user' }, width: { ideal: 640, max: 720 }, height: { ideal: 480, max: 1280 } },
+        video: { facingMode: { ideal: 'user' } },
         audio: true,
       })
     })
@@ -455,6 +455,80 @@ describe('VideoRecordModal', () => {
       expect(gum.mock.calls[3][0].video.facingMode).toEqual({ exact: 'environment' })
       // camera still usable for normal recording afterwards
       expect(screen.getByTestId('start-recording-button')).toBeInTheDocument()
+    })
+
+    it('always opens camera in fullscreen without a small-box toggle', async () => {
+      stubCameraWith(async () => okStream())
+      renderModal()
+      await openCameraAndWait()
+
+      const container = screen.getByTestId('camera-fullscreen-container')
+      expect(container).toBeInTheDocument()
+      expect(container.parentElement).toBe(document.body)
+      expect(container.className).toContain('fixed')
+      expect(container.className).toContain('inset-0')
+      expect(container.style.width).toBe('100%')
+      expect(container.style.height).toBe('100%')
+
+      // Front camera: edge-to-edge object-cover + mirrored
+      let preview = screen.getByTestId('camera-preview')
+      expect(preview).toBeInTheDocument()
+      expect(preview.className).toContain('object-cover')
+      expect(preview.className).toContain('scale-x-[-1]')
+      expect(screen.queryByTestId('toggle-fullscreen-button')).toBeNull()
+
+      // Switch to rear camera: still fullscreen in document.body, object-cover, unmirrored
+      fireEvent.click(screen.getByTestId('switch-camera-button'))
+      await waitFor(() => {
+        expect(screen.getByTestId('switch-camera-overlay-button')).toHaveTextContent('Kamera Belakang')
+      })
+      preview = screen.getByTestId('camera-preview')
+      expect(screen.getByTestId('camera-fullscreen-container').parentElement).toBe(document.body)
+      expect(preview.className).toContain('object-cover')
+      expect(preview.className).not.toContain('scale-x-[-1]')
+
+      // Switch back to front camera: stays fullscreen + object-cover + mirrored
+      fireEvent.click(screen.getByTestId('switch-camera-overlay-button'))
+      await waitFor(() => {
+        expect(screen.getByTestId('switch-camera-overlay-button')).toHaveTextContent('Kamera Depan')
+      })
+      preview = screen.getByTestId('camera-preview')
+      expect(screen.getByTestId('camera-fullscreen-container').parentElement).toBe(document.body)
+      expect(preview.className).toContain('object-cover')
+      expect(preview.className).toContain('scale-x-[-1]')
+    })
+  })
+
+  describe('inline reference video player', () => {
+    it('renders responsive youtube-nocookie iframe and fallback link when config.reference_video is present', () => {
+      renderModal({
+        config: {
+          camera_only: true,
+          reference_video: {
+            provider: 'youtube',
+            video_id: 'I10DiIIC4XY',
+            url: 'https://www.youtube.com/watch?v=I10DiIIC4XY',
+          },
+          recording: { enabled: true, camera_facing: 'user', max_duration_seconds: 60 },
+        },
+      })
+
+      expect(screen.getByTestId('reference-video-section')).toBeInTheDocument()
+      expect(screen.getByText('Video Referensi')).toBeInTheDocument()
+
+      const iframe = screen.getByTestId('reference-video-iframe') as HTMLIFrameElement
+      expect(iframe.src).toBe('https://www.youtube-nocookie.com/embed/I10DiIIC4XY?controls=1&playsinline=1&autoplay=0&rel=0')
+      expect(iframe.getAttribute('allowfullscreen')).not.toBeNull()
+
+      const fallback = screen.getByTestId('reference-video-fallback-link') as HTMLAnchorElement
+      expect(fallback.href).toBe('https://www.youtube.com/watch?v=I10DiIIC4XY')
+      expect(fallback.target).toBe('_blank')
+      expect(fallback.rel).toContain('noopener')
+    })
+
+    it('does not render reference video section when config.reference_video is absent', () => {
+      renderModal()
+      expect(screen.queryByTestId('reference-video-section')).toBeNull()
     })
   })
 })

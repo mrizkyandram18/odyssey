@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Camera, RefreshCw, X, CheckCircle2, AlertCircle, Clock, ArrowRight, SwitchCamera } from 'lucide-react'
 import type { TaskView } from '../../shared/types'
@@ -6,6 +7,7 @@ import { tasksApi } from '../../shared/lib/api'
 import { compressImage, uploadTaskProof } from '../../shared/lib/compress'
 import { isEarningCapError, EARNING_CAP_MESSAGE } from '../../shared/lib/earning'
 import { TaskRevisionBanner } from './TaskRevisionBanner'
+import { useCameraPortraitGuard } from './useCameraPortraitGuard'
 
 interface LiveCameraCaptureModalProps {
   task: TaskView
@@ -25,6 +27,7 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
   const [isRequesting, setIsRequesting] = useState(false)
   const [capturedFile, setCapturedFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const { isMobileLandscape } = useCameraPortraitGuard(isCameraOpen && !previewUrl)
   const [compressing, setCompressing] = useState(false)
   const [uploading, setUploading] = useState(false)
   const isSubmittingRef = useRef(false)
@@ -80,11 +83,20 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
         video.srcObject = streamRef.current
       }
       video.onloadedmetadata = () => {
-        video.play().catch((err) => console.warn('Video play error:', err))
+        video.play()?.catch?.((err) => console.warn('Video play error:', err))
       }
-      video.play().catch((err) => console.warn('Video play error:', err))
+      video.play()?.catch?.((err) => console.warn('Video play error:', err))
     }
   }, [isCameraOpen])
+
+  useEffect(() => {
+    if (!isCameraOpen || previewUrl || typeof document === 'undefined') return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [isCameraOpen, previewUrl])
 
   const handleOpenCamera = async () => {
     if (!isSupported) {
@@ -223,7 +235,10 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
         setCompressing(true)
         setErrorMessage(null)
         try {
-          const result = await compressImage(file, { maxWidth: 1280, maxHeight: 1280, quality: 0.7 })
+          let result = await compressImage(file, { maxWidth: 1920, maxHeight: 1920, quality: 0.88 })
+          if (result.file.size > 3.5 * 1024 * 1024) {
+            result = await compressImage(file, { maxWidth: 1920, maxHeight: 1920, quality: 0.75 })
+          }
           setCapturedFile(result.file)
           setPreviewUrl(result.dataUrl)
           stopStream()
@@ -290,6 +305,111 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
 
   // Derive today string for instruction
   const todayStr = new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+
+  const fullscreenCameraOverlay = isCameraOpen && !previewUrl ? (
+    <div
+      data-testid="camera-fullscreen-container"
+      className="fixed inset-0 z-[100] bg-black overflow-hidden flex flex-col select-none"
+      style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%' }}
+    >
+      {/* Top overlay bar */}
+      <div
+        className="absolute top-0 inset-x-0 z-20 p-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 to-transparent"
+        style={{
+          paddingTop: 'max(1rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))',
+        }}
+      >
+        <button
+          type="button"
+          onClick={handleCancelCamera}
+          className="px-3.5 py-2 rounded-full bg-black/65 hover:bg-black/85 text-white text-xs font-bold backdrop-blur-md border border-white/20 cursor-pointer"
+        >
+          Batal
+        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="switch-camera-overlay-button"
+            onClick={handleSwitchCamera}
+            disabled={isSwitchingCamera || isRequesting}
+            className="px-3 py-2 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20 disabled:opacity-50"
+            title="Putar Kamera (Depan / Belakang)"
+            aria-label="Putar Kamera"
+          >
+            <SwitchCamera className={`w-4 h-4 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+            <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Fullscreen Video Viewfinder */}
+      <div className="relative flex-1 w-full h-full overflow-hidden">
+        <video
+          ref={(el) => {
+            videoRef.current = el
+            if (el && streamRef.current && el.srcObject !== streamRef.current) {
+              el.srcObject = streamRef.current
+              el.onloadedmetadata = () => {
+                el.play()?.catch?.((err) => console.warn('Video play error:', err))
+              }
+              el.play()?.catch?.((err) => console.warn('Video play error:', err))
+            }
+          }}
+          autoPlay
+          playsInline
+          muted
+          className={`absolute inset-0 w-full h-full object-cover transition-transform ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
+          data-testid="camera-preview"
+        />
+        {isMobileLandscape && (
+          <div
+            data-testid="landscape-guard-overlay"
+            className="absolute inset-0 z-30 bg-black/90 backdrop-blur-sm flex items-center justify-center p-6 text-center"
+          >
+            <p className="text-white text-sm font-bold max-w-xs leading-relaxed">
+              Silakan kembalikan HP ke posisi portrait untuk merekam.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom large control bar */}
+      <div
+        className="absolute bottom-0 inset-x-0 z-20 p-5 pb-7 bg-gradient-to-t from-black/85 via-black/50 to-transparent"
+        style={{
+          paddingBottom: 'max(1.75rem, env(safe-area-inset-bottom))',
+          paddingLeft: 'max(1.25rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1.25rem, env(safe-area-inset-right))',
+        }}
+      >
+        <div className="max-w-md mx-auto flex items-center gap-3">
+          <button
+            type="button"
+            data-testid="switch-camera-button"
+            onClick={handleSwitchCamera}
+            disabled={isSwitchingCamera || isRequesting || uploading}
+            className="py-4 px-4 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 text-white font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+            title="Putar Kamera Depan / Belakang"
+            aria-label="Putar Kamera"
+          >
+            <SwitchCamera className={`w-5 h-5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+            <span className="text-xs whitespace-nowrap">Putar Kamera</span>
+          </button>
+          <button
+            type="button"
+            data-testid="capture-button"
+            onClick={handleCapture}
+            disabled={compressing || isSwitchingCamera || uploading || isMobileLandscape}
+            className="flex-1 py-4 rounded-2xl bg-accent-magic text-white font-extrabold text-base shadow-lg shadow-accent-magic/30 hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
+          >
+            <Camera className="w-5 h-5" /> Ambil Foto
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
@@ -360,85 +480,16 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
                 <canvas ref={canvasRef} className="hidden" />
 
                 {!previewUrl ? (
-                  <>
-                    {!isCameraOpen ? (
-                      <button
-                        type="button"
-                        data-testid="open-camera-button"
-                        onClick={handleOpenCamera}
-                        disabled={isRequesting || !isSupported}
-                        className="w-full py-4 rounded-2xl bg-accent-magic text-white font-bold shadow-lg shadow-accent-magic/30 hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <Camera className="w-5 h-5" />
-                        {isRequesting ? 'Membuka Kamera...' : isRevision ? 'Ambil Foto Ulang' : 'Buka Kamera'}
-                      </button>
-                    ) : (
-                      <div className="space-y-3">
-                        <div className="relative aspect-[4/3] w-full max-w-[360px] mx-auto rounded-2xl overflow-hidden border-2 border-accent-magic bg-black">
-                          <video
-                            ref={(el) => {
-                              videoRef.current = el
-                              if (el && streamRef.current && el.srcObject !== streamRef.current) {
-                                el.srcObject = streamRef.current
-                                el.onloadedmetadata = () => {
-                                  el.play().catch((err) => console.warn('Video play error:', err))
-                                }
-                                el.play().catch((err) => console.warn('Video play error:', err))
-                              }
-                            }}
-                            autoPlay
-                            playsInline
-                            muted
-                            className={`w-full h-full object-cover transition-transform ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
-                            data-testid="camera-preview"
-                          />
-                          {/* Floating Switch Camera Button on Viewfinder */}
-                          <button
-                            type="button"
-                            data-testid="switch-camera-overlay-button"
-                            onClick={handleSwitchCamera}
-                            disabled={isSwitchingCamera || isRequesting}
-                            className="absolute top-2.5 right-2.5 z-10 px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20"
-                            title="Putar Kamera (Depan / Belakang)"
-                            aria-label="Putar Kamera"
-                          >
-                            <SwitchCamera className={`w-3.5 h-3.5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
-                            <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
-                          </button>
-                        </div>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={handleCancelCamera}
-                            className="py-3 px-3.5 rounded-xl bg-surface-elevated border border-border-subtle text-text-secondary font-bold hover:bg-surface cursor-pointer"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="switch-camera-button"
-                            onClick={handleSwitchCamera}
-                            disabled={isSwitchingCamera || isRequesting || uploading}
-                            className="py-3 px-3 rounded-xl bg-surface-elevated border border-border-subtle text-text-primary font-bold hover:bg-surface flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 transition-all"
-                            title="Putar Kamera Depan / Belakang"
-                            aria-label="Putar Kamera"
-                          >
-                            <SwitchCamera className={`w-4 h-4 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
-                            <span className="text-xs whitespace-nowrap">Putar Kamera</span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="capture-button"
-                            onClick={handleCapture}
-                            disabled={compressing || isSwitchingCamera || uploading}
-                            className="flex-1 py-3 rounded-xl bg-accent-magic text-white font-bold shadow hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
-                          >
-                            <Camera className="w-4 h-4" /> Ambil Foto
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </>
+                  <button
+                    type="button"
+                    data-testid="open-camera-button"
+                    onClick={handleOpenCamera}
+                    disabled={isRequesting || !isSupported}
+                    className="w-full py-4 rounded-2xl bg-accent-magic text-white font-bold shadow-lg shadow-accent-magic/30 hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Camera className="w-5 h-5" />
+                    {isRequesting ? 'Membuka Kamera...' : isRevision ? 'Ambil Foto Ulang' : 'Buka Kamera'}
+                  </button>
                 ) : (
                   <div className="space-y-3">
                     <div className="relative aspect-[4/3] w-full max-w-[360px] mx-auto rounded-2xl overflow-hidden border-2 border-accent-magic bg-black">
@@ -504,6 +555,9 @@ export const LiveCameraCaptureModal: React.FC<LiveCameraCaptureModalProps> = ({ 
           </AnimatePresence>
         </div>
       </motion.div>
+      {fullscreenCameraOverlay && typeof document !== 'undefined'
+        ? createPortal(fullscreenCameraOverlay, document.body)
+        : fullscreenCameraOverlay}
     </div>
   )
 }

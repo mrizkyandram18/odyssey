@@ -207,17 +207,28 @@ func (a *API) HandleGetShopConfig(w http.ResponseWriter, r *http.Request) {
 				loc = time.FixedZone("WIB", 7*3600)
 			}
 			nowInTz := time.Now().In(loc)
-			lastDay := time.Date(nowInTz.Year(), nowInTz.Month()+1, 0, 0, 0, 0, 0, loc).Day()
-			periodStart := time.Date(nowInTz.Year(), nowInTz.Month(), 1, 0, 0, 0, 0, loc).UTC().Format(time.RFC3339)
-			periodEnd := time.Date(nowInTz.Year(), nowInTz.Month(), lastDay+1, 0, 0, 0, 0, loc).UTC().Format(time.RFC3339)
-			txParams := fmt.Sprintf("user_uid=eq.%s&type=eq.TASK_REWARD&created_at=gte.%s&created_at=lt.%s&select=amount", uid, periodStart, periodEnd)
+			curYear, curMonth := nowInTz.Year(), int(nowInTz.Month())
+			periodStart := time.Date(curYear, nowInTz.Month(), 1, 0, 0, 0, 0, loc)
+			periodEnd := periodStart.AddDate(0, 1, 0)
+			txParams := fmt.Sprintf("user_uid=eq.%s&type=eq.TASK_REWARD&select=amount,period_year,period_month,created_at", uid)
 			if raw, err := a.client.Get(ctx, "odyssey_coin_transactions", txParams); err == nil && len(raw) > 2 {
 				var rows []struct {
-					Amount int `json:"amount"`
+					Amount      int       `json:"amount"`
+					PeriodYear  *int      `json:"period_year"`
+					PeriodMonth *int      `json:"period_month"`
+					CreatedAt   time.Time `json:"created_at"`
 				}
 				if err := json.Unmarshal(raw, &rows); err == nil {
 					for _, r := range rows {
-						earnedThisPeriod += r.Amount
+						if r.PeriodYear != nil && r.PeriodMonth != nil {
+							if *r.PeriodYear == curYear && *r.PeriodMonth == curMonth {
+								earnedThisPeriod += r.Amount
+							}
+							continue
+						}
+						if r.CreatedAt.IsZero() || (!r.CreatedAt.Before(periodStart) && r.CreatedAt.Before(periodEnd)) {
+							earnedThisPeriod += r.Amount
+						}
 					}
 				}
 			}
@@ -280,6 +291,24 @@ func (a *API) HandleGetCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(raw)
+}
+
+func extractRPCErrorMessage(err error) string {
+	if err == nil {
+		return "kesalahan tidak diketahui"
+	}
+	raw := strings.TrimSpace(err.Error())
+	if start := strings.Index(raw, "{"); start != -1 {
+		if end := strings.LastIndex(raw, "}"); end > start {
+			var payload struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal([]byte(raw[start:end+1]), &payload) == nil && strings.TrimSpace(payload.Message) != "" {
+				return strings.TrimSpace(payload.Message)
+			}
+		}
+	}
+	return raw
 }
 
 func formatThousand(n int) string {
@@ -409,7 +438,7 @@ func (a *API) HandleRedeem(w http.ResponseWriter, r *http.Request) {
 		"p_reward_id":    req.RewardID,
 	})
 	if err != nil {
-		shared.WriteJSONError(w, "gagal mengajukan penukaran: "+err.Error(), http.StatusBadRequest)
+		shared.WriteJSONError(w, "gagal mengajukan penukaran: "+extractRPCErrorMessage(err), http.StatusBadRequest)
 		return
 	}
 

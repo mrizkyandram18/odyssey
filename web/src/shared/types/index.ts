@@ -202,6 +202,27 @@ export interface TaskConfig extends VideoConfig, QuizConfig, PhotoUploadConfig, 
   [key: string]: any
 }
 
+export interface MonthlyCapHistoryEntry {
+  period_year: number
+  period_month: number
+  period: string
+  income_status: 'NOT_CONFIGURED' | 'CONFIGURED' | 'DISABLED'
+  monthly_earning_cap?: number
+  effective_cap: number
+  cap_source: 'MONTHLY_EXPLICIT' | 'CARRIED_FORWARD' | 'NOT_CONFIGURED' | 'DISABLED'
+  assigned_by?: string | null
+  updated_at?: string
+}
+
+export type OpportunityStatus =
+  | 'UNCONFIGURED'
+  | 'CAP_REACHED'
+  | 'SUFFICIENT'
+  | 'GRANULARITY_BLOCKED'
+  | 'SHORTFALL'
+
+export type EndorsementConsent = 'PENDING' | 'OPTED_IN' | 'OPTED_OUT'
+
 export interface MemberView {
   uid: string
   family_id: string
@@ -223,11 +244,30 @@ export interface MemberView {
   monthly_adjustment?: number
   effective_earning_cap?: number
   earned_this_period?: number
+  reserved_this_period?: number
+  remaining_allowance?: number
   earning_status?: 'ACTIVE' | 'HALTED' | 'CONFIG_ERROR'
   earning_locked?: boolean
+  cap_source?: 'MONTHLY_EXPLICIT' | 'CARRIED_FORWARD' | 'NOT_CONFIGURED' | 'DISABLED'
+  cap_period?: string
+  cap_confirmed_for_period?: boolean
+  inherited_from_period?: string
+  monthly_history?: MonthlyCapHistoryEntry[]
+  eligible_task_reward_total?: number
+  open_task_reward_total?: number
+  open_auto_reward_total?: number
+  open_manual_reward_total?: number
+  projected_additional_achievable?: number
+  projected_achievable_this_month?: number
+  historical_exceeded_cap?: boolean
+  schedule_gap?: number
+  projected_gap?: number
+  opportunity_status?: OpportunityStatus
   blocked_at?: string | null
   blocked_by?: string | null
   block_reason?: string | null
+  endorsement_consent?: EndorsementConsent
+  endorsement_consent_updated_at?: string | null
   current_cycle_start?: string
   current_cycle_end?: string
   last_completed_at?: string | null
@@ -270,6 +310,8 @@ export interface UpdateMemberInput {
   reset_device?: boolean
   monthly_coin_target?: number
   monthly_earning_cap?: number
+  period_year?: number
+  period_month?: number
   payout_frequency?: 'THRESHOLD' | 'WEEKLY' | 'MONTHLY'
   minimum_withdrawal_coins?: number
   payout_weekday?: number
@@ -284,6 +326,7 @@ export interface TaskView {
   task_type: TaskType
   evaluation_type?: EvaluationType
   step_order: number
+  active_date?: string
   reward_coins: number
   reward_xp: number
   config: TaskConfig
@@ -298,11 +341,42 @@ export interface TaskView {
   submitted_at?: string
 }
 
+export interface MonthlyTasksSummaryResponse {
+  period: string
+  tasks: TaskView[]
+  covered_dates: string[]
+  missing_dates_to_today: string[]
+  total_tasks_in_month: number
+}
+
+export interface BatchDuplicateResultItem {
+  date: string
+  status: 'CREATED' | 'SKIPPED'
+  task_id?: number
+  step_order?: number
+  reason?: string
+}
+
+export interface BatchDuplicateResponse {
+  success: boolean
+  fingerprint?: string
+  idempotency_key: string
+  source_task_id: number
+  created_count: number
+  skipped_count: number
+  replayed?: boolean
+  items: BatchDuplicateResultItem[]
+}
+
 export interface TodayTasksResponse {
   tasks: TaskView[]
+  catchup_tasks?: TaskView[]
+  endorsement_consent?: EndorsementConsent
+  has_endorsement_tasks?: boolean
   earning_locked: boolean
   earning_cap: number
   earned: number
+  reserved?: number
   wallet_cap_reached?: boolean
   wallet_balance_cap?: number | null
   wallet_balance?: number
@@ -406,6 +480,8 @@ export interface PendingSubmissionView {
   task_id: number
   task_title: string
   task_type: TaskType
+  task_is_active?: boolean
+  task_active_date?: string
   user_uid: string
   user_name: string
   submission_type: string

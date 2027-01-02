@@ -666,10 +666,10 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
                       <label className="text-[11px] text-text-secondary">Target Skor Minimum:</label>
                       <input
                         type="number"
-                        min={100}
+                        min={0}
                         value={newTask.game_target_score}
                         onChange={(e) =>
-                          setNewTask({ ...newTask, game_target_score: Number(e.target.value) || 500 })
+                          setNewTask({ ...newTask, game_target_score: Number(e.target.value) || 0 })
                         }
                         className="p-2 rounded-xl bg-surface border border-border-subtle text-xs text-text-primary w-full font-mono"
                       />
@@ -687,6 +687,46 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
                       />
                     </div>
                   </div>
+                </div>
+              )}
+            </div>
+
+            {/* Label Endorsement (Configurable per task) */}
+            <div className="p-3.5 rounded-2xl bg-surface-elevated border border-border-subtle space-y-2.5">
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="create-task-endorsement-toggle"
+                  checked={Boolean(newTask.is_endorsement)}
+                  onChange={(e) =>
+                    setNewTask({ ...newTask, is_endorsement: e.target.checked })
+                  }
+                  className="mt-0.5 rounded border-border-subtle text-accent-magic focus:ring-accent-magic"
+                />
+                <span className="space-y-0.5">
+                  <span className="block text-xs font-bold text-text-primary">
+                    Tandai sebagai Tugas Endorsement
+                  </span>
+                  <span className="block text-[11px] text-text-secondary leading-relaxed">
+                    Menampilkan badge Endorsement pada tugas agar anggota tahu ini adalah kolaborasi produk.
+                  </span>
+                </span>
+              </label>
+
+              {newTask.is_endorsement && (
+                <div className="space-y-1 pt-1">
+                  <label htmlFor="create-endorsement-label" className="text-[11px] font-bold text-text-secondary">
+                    Nama Brand / Produk (opsional)
+                  </label>
+                  <input
+                    id="create-endorsement-label"
+                    data-testid="create-task-endorsement-label"
+                    type="text"
+                    value={newTask.endorsement_label}
+                    onChange={(e) => setNewTask({ ...newTask, endorsement_label: e.target.value })}
+                    placeholder="Contoh: FreshShield Deodorant"
+                    className="w-full p-2.5 rounded-xl bg-surface border border-border-subtle text-xs text-text-primary focus:outline-none focus:border-accent-magic"
+                  />
                 </div>
               )}
             </div>

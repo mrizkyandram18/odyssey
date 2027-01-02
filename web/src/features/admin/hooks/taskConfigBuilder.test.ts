@@ -311,3 +311,46 @@ describe('buildTaskConfig — GENERAL/legacy passthrough', () => {
     })
   })
 })
+
+describe('buildTaskConfig — endorsement metadata', () => {
+  it('sets is_endorsement and trimmed endorsement_label when enabled', () => {
+    expect(
+      buildTaskConfig(
+        {
+          ...baseFields,
+          task_type: 'PHOTO_UPLOAD',
+          photo_min_count: 2,
+          is_endorsement: true,
+          endorsement_label: '  FreshShield Deodorant  ',
+        },
+        createOptions
+      )
+    ).toEqual({
+      min_photos: 2,
+      camera_only: false,
+      is_endorsement: true,
+      endorsement_label: 'FreshShield Deodorant',
+    })
+  })
+
+  it('clears endorsement keys from preserved config when disabled', () => {
+    expect(
+      buildTaskConfig(
+        {
+          ...baseFields,
+          task_type: 'GENERAL',
+          is_endorsement: false,
+          endorsement_label: 'Old Brand',
+        },
+        {
+          ...editOptions,
+          preserveConfig: {
+            custom_flag: true,
+            is_endorsement: true,
+            endorsement_label: 'Old Brand',
+          },
+        }
+      )
+    ).toEqual({ custom_flag: true })
+  })
+})

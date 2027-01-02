@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from 'react'
 import { adminTasksApi } from '../../../shared/lib/api'
-import type { TaskView, TaskType } from '../../../shared/types'
+import type { TaskView, TaskType, BatchDuplicateResponse } from '../../../shared/types'
 import { buildTaskConfig } from './taskConfigBuilder'
 
 export interface NewTaskFormState {
@@ -35,6 +35,8 @@ export interface NewTaskFormState {
   game_max_moves: number
   /** Raw JSON for decision/finance scenario. When non-empty, parsed as config.scenario (MINI_GAME). */
   game_scenario_json: string
+  is_endorsement: boolean
+  endorsement_label: string
 }
 
 const getInitialNewTask = (date: string): NewTaskFormState => ({
@@ -71,20 +73,32 @@ const getInitialNewTask = (date: string): NewTaskFormState => ({
   text_min_chars: 10,
   text_max_chars: 500,
   game_type: 'MEMORY_MATCH',
-  game_target_score: 500,
+  game_target_score: 50,
   game_max_moves: 20,
   game_scenario_json: '',
+  is_endorsement: false,
+  endorsement_label: '',
 })
 
 const getLocalTodayString = (): string =>
   new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
 
+function generateBatchIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `batch-${crypto.randomUUID()}`
+  }
+  return `batch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 export function useAdminTasks() {
   const [selectedDate, setSelectedDate] = useState(() => getLocalTodayString())
   const [tasks, setTasks] = useState<TaskView[]>([])
+  const [missingDatesToToday, setMissingDatesToToday] = useState<string[]>([])
+  const [coveredDates, setCoveredDates] = useState<string[]>([])
   const [isFetching, setIsFetching] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [processingId, setProcessingId] = useState<number | null>(null)
+  const [isBatchDuplicating, setIsBatchDuplicating] = useState(false)
 
   // Create modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
@@ -94,6 +108,7 @@ export function useAdminTasks() {
   // Edit modal state
   const [editingTask, setEditingTask] = useState<TaskView | null>(null)
   const [editTaskForm, setEditTaskForm] = useState<{
+    active_date: string
     title: string
     description: string
     task_type: TaskView['task_type']
@@ -119,8 +134,11 @@ export function useAdminTasks() {
     game_target_score: number
     game_max_moves: number
     game_scenario_json: string
+    is_endorsement: boolean
+    endorsement_label: string
     config: Record<string, any>
   }>({
+    active_date: selectedDate,
     title: '',
     description: '',
     task_type: 'VIDEO',
@@ -143,9 +161,11 @@ export function useAdminTasks() {
     text_min_chars: 10,
     text_max_chars: 500,
     game_type: 'MEMORY_MATCH',
-    game_target_score: 500,
+    game_target_score: 50,
     game_max_moves: 20,
     game_scenario_json: '',
+    is_endorsement: false,
+    endorsement_label: '',
     config: {},
   })
   const [isSavingTask, setIsSavingTask] = useState(false)
@@ -153,11 +173,21 @@ export function useAdminTasks() {
 
   const fetchTasks = useCallback(async (date: string) => {
     const effectiveDate = date || getLocalTodayString()
+    const monthStr = effectiveDate.slice(0, 7)
     setIsFetching(true)
     setError(null)
     try {
-      const res = await adminTasksApi.getTasks(effectiveDate)
+      const [res, summary] = await Promise.all([
+        adminTasksApi.getTasks(effectiveDate),
+        typeof adminTasksApi.getMonthSummary === 'function'
+          ? adminTasksApi.getMonthSummary(monthStr).catch(() => null)
+          : Promise.resolve(null),
+      ])
       setTasks(res || [])
+      if (summary) {
+        setMissingDatesToToday(summary.missing_dates_to_today || [])
+        setCoveredDates(summary.covered_dates || [])
+      }
     } catch (err: any) {
       setError(err?.message || 'Gagal memuat daftar tugas')
     } finally {
@@ -266,6 +296,31 @@ export function useAdminTasks() {
     }
   }
 
+  const handleBatchDuplicateTask = async (
+    taskId: number,
+    targetDates: string[],
+    options?: { idempotencyKey?: string; keepTitle?: boolean; skipNonEmptyDates?: boolean }
+  ): Promise<BatchDuplicateResponse | null> => {
+    if (targetDates.length === 0) return null
+    setIsBatchDuplicating(true)
+    try {
+      const idempotencyKey = options?.idempotencyKey || generateBatchIdempotencyKey()
+      const res = await adminTasksApi.duplicateTaskToDates(taskId, {
+        target_dates: targetDates,
+        idempotency_key: idempotencyKey,
+        keep_title: options?.keepTitle ?? true,
+        skip_non_empty_dates: options?.skipNonEmptyDates ?? true,
+      })
+      await fetchTasks(selectedDate)
+      return res
+    } catch (err: any) {
+      alert(`Gagal menduplikasi tugas ke tanggal kosong: ${err?.message || 'Terjadi kesalahan'}`)
+      return null
+    } finally {
+      setIsBatchDuplicating(false)
+    }
+  }
+
   const handleDeleteTask = async (id: number) => {
     if (!confirm('Apakah Anda yakin ingin menghapus tugas ini?')) return
     setProcessingId(id)
@@ -329,6 +384,9 @@ export function useAdminTasks() {
     const rec = (cfg.recording || {}) as Record<string, any>
     const isRecording = Boolean(rec.enabled)
     setEditTaskForm({
+      active_date: typeof (task as any).active_date === 'string' && (task as any).active_date.length >= 10
+        ? (task as any).active_date.slice(0, 10)
+        : selectedDate,
       title: task.title,
       description: task.description || '',
       task_type: task.task_type as TaskView['task_type'],
@@ -354,6 +412,8 @@ export function useAdminTasks() {
       game_target_score: (cfg.target_score as number) || 500,
       game_max_moves: (cfg.max_moves as number) || 20,
       game_scenario_json: cfg.scenario ? JSON.stringify({ scenario: cfg.scenario }, null, 2) : '',
+      is_endorsement: Boolean(cfg.is_endorsement),
+      endorsement_label: typeof cfg.endorsement_label === 'string' ? cfg.endorsement_label : '',
       config: cfg,
     })
   }
@@ -401,6 +461,13 @@ export function useAdminTasks() {
         reward_xp: editTaskForm.reward_xp || 100,
         config,
       }
+      const origDate =
+        typeof (editingTask as any).active_date === 'string' && (editingTask as any).active_date.length >= 10
+          ? (editingTask as any).active_date.slice(0, 10)
+          : selectedDate
+      if (editTaskForm.active_date && editTaskForm.active_date !== origDate) {
+        patch.active_date = editTaskForm.active_date
+      }
       await adminTasksApi.updateTask(editingTask.id, patch)
       closeEditModal()
       await fetchTasks(selectedDate)
@@ -413,11 +480,14 @@ export function useAdminTasks() {
 
   return {
     tasks,
+    missingDatesToToday,
+    coveredDates,
     selectedDate,
     setSelectedDate,
     isFetching,
     error,
     processingId,
+    isBatchDuplicating,
     fetchTasks,
     isCreateModalOpen,
     newTask,
@@ -427,6 +497,7 @@ export function useAdminTasks() {
     closeCreateModal,
     handleCreateTask,
     handleDuplicateTask,
+    handleBatchDuplicateTask,
     handleDeleteTask,
     editingTask,
     editTaskForm,

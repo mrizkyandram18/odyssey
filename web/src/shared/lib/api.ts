@@ -2,6 +2,9 @@ import type {
   ApiError,
   Explorer,
   TaskView,
+  TodayTasksResponse,
+  MonthlyTasksSummaryResponse,
+  BatchDuplicateResponse,
   SubmitTaskResponse,
   RewardCatalogItem,
   ClaimView,
@@ -158,9 +161,19 @@ export const profileApi = {
 }
 
 export const tasksApi = {
-  getToday: () => apiClient.get<{ tasks: TaskView[]; earning_locked?: boolean; earning_cap?: number; earned?: number; wallet_cap_reached?: boolean; wallet_balance_cap?: number | null; wallet_balance?: number; pending_reserved_coins?: number; wallet_headroom?: number | null }>('/api/tasks/today'),
+  getToday: () => apiClient.get<TodayTasksResponse>('/api/tasks/today'),
+  setEndorsementConsent: (consent: 'OPTED_IN' | 'OPTED_OUT') =>
+    apiClient.post<{ endorsement_consent: 'OPTED_IN' | 'OPTED_OUT'; endorsement_consent_updated_at?: string }>(
+      '/api/tasks/endorsement-consent',
+      { consent }
+    ),
   submit: (taskId: number, data: { submission_type?: string; answers?: Record<string, any>; payload?: Record<string, any> }) =>
     apiClient.post<SubmitTaskResponse>(`/api/tasks/${taskId}/submit`, data),
+  defer: (taskId: number) =>
+    apiClient.post<{ success: boolean; task_id: number; active_date: string; deferred_from_date: string; step_order: number; deferred_at: string }>(
+      `/api/tasks/${taskId}/defer`,
+      {}
+    ),
 }
 
 export const rewardsApi = {
@@ -180,10 +193,12 @@ export const shopApi = {
 }
 
 export const adminMembersApi = {
-  getMembers: (params?: { page?: number; limit?: number }) => {
+  getMembers: (params?: { page?: number; limit?: number; year?: number; month?: number }) => {
     const q = new URLSearchParams()
     if (params?.page) q.append('page', String(params.page))
     if (params?.limit) q.append('limit', String(params.limit))
+    if (params?.year) q.append('year', String(params.year))
+    if (params?.month) q.append('month', String(params.month))
     const qs = q.toString()
     return apiClient.get<PaginatedResponse<MemberView>>(`/api/admin/members${qs ? '?' + qs : ''}`)
   },
@@ -221,10 +236,23 @@ export const adminTasksApi = {
     announcement_priority?: string
   }) => apiClient.post<RedemptionConfig>('/api/admin/config', data),
   getTasks: (date?: string) => apiClient.get<TaskView[]>(`/api/admin/tasks${date ? '?date=' + date : ''}`),
+  getMonthSummary: (month: string) =>
+    apiClient.get<MonthlyTasksSummaryResponse>(`/api/admin/tasks?month=${encodeURIComponent(month)}&summary=true`),
   createTask: (data: any) => apiClient.post<TaskView>('/api/admin/tasks', data),
   updateTask: (id: number, patch: any) => apiClient.patch<any>(`/api/admin/tasks/${id}`, patch),
   duplicateTask: (id: number) => apiClient.post<TaskView>(`/api/admin/tasks/${id}/duplicate`, {}),
+  duplicateTaskToDates: (
+    id: number,
+    payload: {
+      target_dates: string[]
+      idempotency_key: string
+      keep_title?: boolean
+      skip_non_empty_dates?: boolean
+    }
+  ) => apiClient.post<BatchDuplicateResponse>(`/api/admin/tasks/${id}/duplicate`, payload),
   deleteTask: (id: number) => apiClient.delete<{ status: string }>(`/api/admin/tasks/${id}`),
+  notifyTask: (id: number) =>
+    apiClient.post<{ success: boolean; sent_count: number; target_scope: string }>(`/api/admin/tasks/${id}/notify`, {}),
   reorderTasks: (taskIds: (number | string)[]) => apiClient.patch<TaskView[]>(`/api/admin/tasks/reorder`, { taskIds }),
   getSubmissions: (params?: string | { status?: string; page?: number; limit?: number }) => {
     const q = new URLSearchParams()

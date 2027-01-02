@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest'
 import React from 'react'
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { LinearPath } from './LinearPath'
 import { tasksApi, shopApi } from '../../shared/lib/api'
@@ -11,6 +11,7 @@ import { useSession } from '../../shared/hooks/useSession'
 vi.mock('../../shared/lib/api', () => ({
   tasksApi: {
     getToday: vi.fn(),
+    setEndorsementConsent: vi.fn(),
   },
   shopApi: {
     getConfig: vi.fn(),
@@ -111,6 +112,127 @@ describe('LinearPath Component', () => {
 
     await waitFor(() => {
       expect(screen.queryByTestId('monthly-target-checkpoint')).toBeNull()
+    })
+  })
+
+  it('renders endorsement badge when task config has is_endorsement=true', async () => {
+    vi.mocked(tasksApi.getToday).mockResolvedValue({
+      tasks: [
+        {
+          id: 780,
+          title: 'Review Before–After Deodoran FreshShield',
+          description: 'Unggah 2 foto before dan after.',
+          task_type: 'PHOTO_UPLOAD',
+          evaluation_type: 'ADMIN_REVIEW',
+          step_order: 1,
+          reward_coins: 100,
+          reward_xp: 100,
+          status: 'UNLOCKED',
+          is_locked: false,
+          coins_earned: 0,
+          xp_earned: 0,
+          config: {
+            min_photos: 2,
+            camera_only: false,
+            is_endorsement: true,
+            endorsement_label: 'FreshShield Deodorant',
+          },
+        },
+      ],
+      earning_locked: false,
+      earning_cap: 4000,
+      earned: 1500,
+    } as any)
+
+    render(
+      <MemoryRouter>
+        <LinearPath />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      const badges = screen.getAllByTestId('endorsement-badge')
+      expect(badges.length).toBeGreaterThanOrEqual(2)
+      expect(badges[0]).toHaveTextContent('Endorsement • FreshShield Deodorant')
+    })
+  })
+
+  it('does not render endorsement badge for regular tasks', async () => {
+    vi.mocked(tasksApi.getToday).mockResolvedValue({
+      tasks: [
+        {
+          id: 777,
+          title: 'Tugas Reguler',
+          description: 'Deskripsi reguler.',
+          task_type: 'TEXT_RESPONSE',
+          evaluation_type: 'ADMIN_REVIEW',
+          step_order: 1,
+          reward_coins: 50,
+          reward_xp: 100,
+          status: 'UNLOCKED',
+          is_locked: false,
+          coins_earned: 0,
+          xp_earned: 0,
+          config: { prompt: 'Tulis jawaban' },
+        },
+      ],
+      earning_locked: false,
+      earning_cap: 4000,
+      earned: 1500,
+    } as any)
+
+    render(
+      <MemoryRouter>
+        <LinearPath />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('hero-task-cta')).toBeInTheDocument()
+    })
+    expect(screen.queryByTestId('endorsement-badge')).toBeNull()
+  })
+
+  it('shows endorsement consent prompt when PENDING and calls setEndorsementConsent on opt-in/opt-out', async () => {
+    vi.mocked(tasksApi.setEndorsementConsent).mockResolvedValue({ endorsement_consent: 'OPTED_OUT' })
+    vi.mocked(tasksApi.getToday).mockResolvedValue({
+      tasks: [
+        {
+          id: 780,
+          title: 'Review Before–After Deodoran FreshShield',
+          description: 'Unggah 2 foto.',
+          task_type: 'PHOTO_UPLOAD',
+          evaluation_type: 'ADMIN_REVIEW',
+          step_order: 1,
+          reward_coins: 100,
+          reward_xp: 100,
+          status: 'UNLOCKED',
+          is_locked: false,
+          coins_earned: 0,
+          xp_earned: 0,
+          config: { min_photos: 2, is_endorsement: true, endorsement_label: 'FreshShield' },
+        },
+      ],
+      endorsement_consent: 'PENDING',
+      has_endorsement_tasks: true,
+      earning_locked: false,
+      earning_cap: 4000,
+      earned: 1500,
+    } as any)
+
+    render(
+      <MemoryRouter>
+        <LinearPath />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('endorsement-consent-card')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByTestId('endorsement-opt-out-btn'))
+    await waitFor(() => {
+      expect(tasksApi.setEndorsementConsent).toHaveBeenCalledWith('OPTED_OUT')
     })
   })
 })

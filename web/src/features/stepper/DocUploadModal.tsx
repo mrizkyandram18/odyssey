@@ -27,7 +27,18 @@ export const DocUploadModal: React.FC<DocUploadModalProps> = ({ task, onClose, o
 
   const attachmentUrl = task.config?.attachment_url || ''
   const attachmentName = task.config?.attachment_name || 'Dokumen Template'
-  const acceptedExtensions = task.config?.accepted_extensions?.join(',') || '.pdf,.xlsx,.xls,.docx,.doc,.csv,.txt'
+  const rawExts = task.config?.accepted_extensions ?? task.config?.allowed_extensions
+  const extList = Array.isArray(rawExts)
+    ? rawExts
+    : typeof rawExts === 'string'
+      ? rawExts.split(',')
+      : []
+  const normalizedExts = extList
+    .map((ext) => String(ext).trim().toLowerCase())
+    .filter(Boolean)
+    .map((ext) => (ext.startsWith('.') ? ext : `.${ext}`))
+  const acceptedExtensions =
+    normalizedExts.length > 0 ? normalizedExts.join(',') : '.pdf,.xlsx,.xls,.docx,.doc,.csv,.txt'
   // Vercel serverless function payload limit is 4.5 MB. Enforce safe 4 MB limit.
   const configuredMaxMB = Number(task.config?.max_file_size_mb) || 4
   const maxSizeBytes = Math.min(configuredMaxMB, 4) * 1024 * 1024

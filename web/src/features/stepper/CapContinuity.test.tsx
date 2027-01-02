@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import React from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { LinearPath } from './LinearPath'
 import * as api from '../../shared/lib/api'
-import type { TodayTasksResponse, TaskView } from '../../shared/types'
+import type { TaskView } from '../../shared/types'
 
 vi.mock('../../shared/hooks/useSession', () => ({
   useSession: vi.fn().mockReturnValue({
@@ -97,6 +97,10 @@ describe('LinearPath Cap Continuity & Notification', () => {
     vi.clearAllMocks()
   })
 
+  afterEach(() => {
+    cleanup()
+  })
+
   it('renders persistent cap-reached banner when earningLocked is true', async () => {
     vi.mocked(api.tasksApi.getToday).mockResolvedValueOnce({
       tasks: mockTasks,
@@ -139,10 +143,74 @@ describe('LinearPath Cap Continuity & Notification', () => {
       expect(screen.getAllByText('Misi Kuis Harian').length).toBeGreaterThan(0)
     })
 
+    // Hero CTA must remain enabled for EXP continuity when earningLocked=true
+    const heroBtn = screen.getByTestId('hero-task-cta')
+    expect(heroBtn).not.toBeDisabled()
+
     const taskButtons = screen.getAllByRole('button', { name: /Misi Kuis Harian/i })
     expect(taskButtons[0]).not.toBeDisabled()
 
     fireEvent.click(taskButtons[0])
     expect(taskButtons[0]).toBeInTheDocument()
+  })
+
+  it('renders same-month catchup_tasks with PENDING as read-only non-submittable card', async () => {
+    vi.mocked(api.tasksApi.getToday).mockResolvedValueOnce({
+      tasks: mockTasks,
+      catchup_tasks: [
+        {
+          id: 201,
+          title: 'Susulan Menunggu Review',
+          task_type: 'TEXT_RESPONSE',
+          evaluation_type: 'ADMIN_REVIEW',
+          step_order: 1,
+          active_date: '2026-12-05',
+          reward_coins: 150,
+          reward_xp: 100,
+          config: {},
+          is_locked: false,
+          status: 'PENDING',
+          coins_earned: 0,
+          xp_earned: 0,
+        },
+        {
+          id: 202,
+          title: 'Susulan Terbuka',
+          task_type: 'VIDEO',
+          evaluation_type: 'AUTO',
+          step_order: 2,
+          active_date: '2026-12-05',
+          reward_coins: 100,
+          reward_xp: 100,
+          config: {},
+          is_locked: false,
+          status: 'UNLOCKED',
+          coins_earned: 0,
+          xp_earned: 0,
+        },
+      ],
+      earning_locked: false,
+      earning_cap: 3500,
+      earned: 500,
+    })
+
+    render(
+      <MemoryRouter>
+        <LinearPath />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('catchup-tasks-section')).toBeInTheDocument()
+    })
+
+    const pendingCard = screen.getByTestId('catchup-pending-card-201')
+    expect(pendingCard.tagName).toBe('DIV')
+    expect(pendingCard).toHaveTextContent('Menunggu Verifikasi Admin')
+    expect(screen.queryByRole('button', { name: /Susulan Menunggu Review/i })).toBeNull()
+
+    const openBtn = screen.getByTestId('catchup-task-btn-202')
+    expect(openBtn.tagName).toBe('BUTTON')
+    expect(openBtn).not.toBeDisabled()
   })
 })

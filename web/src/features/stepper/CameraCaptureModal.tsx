@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Camera, RefreshCw, X, CheckCircle2, AlertCircle, Sparkles, Clock, ArrowRight } from 'lucide-react'
+import { Camera, RefreshCw, X, CheckCircle2, AlertCircle, Sparkles, Clock, ArrowRight, Maximize2, Minimize2 } from 'lucide-react'
 import type { TaskView } from '../../shared/types'
 import { tasksApi } from '../../shared/lib/api'
 import { compressImage, uploadTaskProof } from '../../shared/lib/compress'
@@ -22,6 +22,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [compressing, setCompressing] = useState(false)
+  const [isPreviewFullscreen, setIsPreviewFullscreen] = useState(false)
   const [uploading, setUploading] = useState(false)
   const isSubmittingRef = useRef(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -34,12 +35,19 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
       setCompressing(true)
       setErrorMessage(null)
       try {
-        // Compress client-side to <= 1280px, quality 0.7, with timestamp watermark
-        const result = await compressImage(originalFile, {
-          maxWidth: 1280,
-          maxHeight: 1280,
-          quality: 0.7,
+        // Compress client-side to Full HD (<= 1920px, quality 0.88) with timestamp watermark
+        let result = await compressImage(originalFile, {
+          maxWidth: 1920,
+          maxHeight: 1920,
+          quality: 0.88,
         })
+        if (result.file.size > 3.5 * 1024 * 1024) {
+          result = await compressImage(originalFile, {
+            maxWidth: 1920,
+            maxHeight: 1920,
+            quality: 0.75,
+          })
+        }
         setCapturedFile(result.file)
         setPreviewUrl(result.dataUrl)
       } catch (err: any) {
@@ -149,12 +157,11 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
                   </p>
                 )}
 
-                {/* Hidden native camera input */}
+                {/* Hidden file/gallery + camera input (camera_only tasks use LiveCameraCaptureModal) */}
                 <input
                   ref={cameraInputRef}
                   type="file"
                   accept="image/*"
-                  capture="environment"
                   className="hidden"
                   disabled={uploading || compressing}
                   onChange={handleCapture}
@@ -175,12 +182,12 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
                     </div>
                     <div>
                       <p className="font-heading font-bold text-text-primary text-base">
-                        {isRevision ? 'Ambil Foto Ulang' : 'Buka Kamera HP'}
+                        {isRevision ? 'Ganti Foto Bukti' : 'Upload Foto / Buka Kamera'}
                       </p>
                       <p className="text-xs text-text-secondary mt-1">
                         {isRevision
-                          ? 'Ketuk untuk mengambil foto perbaikan langsung'
-                          : 'Ketuk untuk mengambil foto bukti langsung'}
+                          ? 'Ketuk untuk memilih foto perbaikan dari galeri atau kamera'
+                          : 'Ketuk untuk pilih foto dari galeri atau kamera'}
                       </p>
                     </div>
                   </div>
@@ -192,10 +199,41 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
                         alt="Preview Foto"
                         className="w-full h-full object-cover"
                       />
-                      <div className="absolute top-2 right-2 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-[10px] text-white font-medium">
+                      <div className="absolute top-2 left-2 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-[10px] text-white font-medium">
                         {(capturedFile ? capturedFile.size / 1024 : 0).toFixed(0)} KB (Optimal)
                       </div>
+                      <button
+                        type="button"
+                        data-testid="toggle-photo-fullscreen-button"
+                        onClick={() => setIsPreviewFullscreen(true)}
+                        aria-label="Layar Penuh"
+                        title="Lihat Layar Penuh"
+                        className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 text-white backdrop-blur-md flex items-center justify-center border border-white/20 cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
+                    {isPreviewFullscreen && (
+                      <div
+                        data-testid="photo-fullscreen-container"
+                        className="fixed inset-0 z-[60] bg-black flex flex-col items-center justify-center p-4"
+                      >
+                        <button
+                          type="button"
+                          data-testid="close-photo-fullscreen-button"
+                          onClick={() => setIsPreviewFullscreen(false)}
+                          aria-label="Tutup Layar Penuh"
+                          className="absolute top-4 right-4 z-20 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center border border-white/25 cursor-pointer"
+                        >
+                          <Minimize2 className="w-5 h-5" />
+                        </button>
+                        <img
+                          src={previewUrl}
+                          alt="Preview Foto Layar Penuh"
+                          className="max-w-full max-h-full object-contain"
+                        />
+                      </div>
+                    )}
                     <div className="text-center">
                       <button
                         type="button"
@@ -204,7 +242,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({ task, on
                         className="inline-flex items-center gap-1.5 text-xs text-accent-magic font-bold hover:underline disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Ambil Ulang Foto</span>
+                        <span>Ganti Foto</span>
                       </button>
                     </div>
                   </div>

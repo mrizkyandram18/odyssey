@@ -91,6 +91,7 @@ func BuildHandler() (*Server, error) {
 	}, pushStore)
 	if pushSenderErr == nil {
 		shopAPI.SetPushNotifier(pushSender)
+		adminTasksAPI.SetPushNotifier(pushSender)
 	}
 
 	secCfg := shared.DefaultSecurityConfig()
@@ -194,6 +195,8 @@ func BuildHandler() (*Server, error) {
 	mux.HandleFunc("/api/families/", secure(mw.RequireAuth(families.Handler)))
 	mux.HandleFunc("/api/push", secure(mw.RequireAuth(push.Handler)))
 	mux.HandleFunc("/api/push/", secure(mw.RequireAuth(push.Handler)))
+	mux.HandleFunc("/api/cron/daily-reminder", secure(adminTasksAPI.HandleDailyReminderCron))
+	mux.HandleFunc("/api/cron/push-outbox", secure(adminTasksAPI.HandlePushOutboxCron))
 
 	// Core Family Daily Tasks
 	mux.HandleFunc("/api/tasks", secure(mw.RequireAuth(familyTasksAPI.Handler)))

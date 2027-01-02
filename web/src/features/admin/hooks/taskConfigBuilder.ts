@@ -38,6 +38,8 @@ export interface TaskConfigFields {
   game_target_score: number
   game_max_moves: number
   game_scenario_json: string
+  is_endorsement?: boolean
+  endorsement_label?: string
 }
 
 export interface TaskConfigMessages {
@@ -241,6 +243,19 @@ export function buildTaskConfig(
     }
   } else {
     config = options.preserveConfig || {}
+  }
+
+  if (fields.is_endorsement) {
+    config.is_endorsement = true
+    const label = (fields.endorsement_label || '').trim()
+    if (label) {
+      config.endorsement_label = label
+    } else {
+      delete config.endorsement_label
+    }
+  } else {
+    delete config.is_endorsement
+    delete config.endorsement_label
   }
 
   return config

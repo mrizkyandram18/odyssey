@@ -14,9 +14,16 @@ export interface TargetPaceInfo {
   message: string
 }
 
+export interface TargetPaceOptions {
+  /** Total eligible task reward available for this user in the month; if < target, delay is admin supply shortfall rather than member slack. */
+  eligibleSupply?: number
+  reserved?: number
+}
+
 /**
  * Calculates monthly target checkpoint pace and performance status.
  * - ACHIEVED: earned >= target (100%+)
+ * - ON_TRACK (supply delayed): eligibleSupply provided and < safeTarget
  * - CRITICAL: dayOfMonth >= 20 and targetPercent < 50%
  * - BEHIND: dayOfMonth >= 12 and targetPercent < 60% of monthProgress
  * - ON_TRACK: pace is healthy
@@ -24,12 +31,14 @@ export interface TargetPaceInfo {
 export function calculateTargetPace(
   earned: number,
   target: number,
-  currentDate = new Date()
+  currentDate = new Date(),
+  options?: TargetPaceOptions
 ): TargetPaceInfo {
   const dayOfMonth = currentDate.getDate()
   const daysInMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0).getDate()
   const monthProgress = Math.min(100, Math.max(1, Math.round((dayOfMonth / daysInMonth) * 100)))
   const safeTarget = Math.max(0, target)
+  const effectiveProgress = earned + (options?.reserved ?? 0)
   const targetPercent = safeTarget > 0 ? Math.min(100, Math.round((earned / safeTarget) * 100)) : 0
 
   if (safeTarget <= 0) {
@@ -64,7 +73,25 @@ export function calculateTargetPace(
     }
   }
 
-  if (dayOfMonth >= 20 && targetPercent < 50) {
+  if (options?.eligibleSupply !== undefined && options.eligibleSupply < safeTarget) {
+    return {
+      target: safeTarget,
+      earned,
+      targetPercent,
+      monthProgress,
+      dayOfMonth,
+      daysInMonth,
+      status: 'ON_TRACK',
+      label: '⏳ Menunggu Suplai Tugas',
+      badgeClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+      barGradient: 'from-sky-500 to-cyan-400',
+      message: `Total reward misi bulan ini (${options.eligibleSupply.toLocaleString('id-ID')} koin) masih di bawah alokasi. Tambahan misi susulan dapat mengejar target.`,
+    }
+  }
+
+  const paceBasis = options?.reserved ? Math.min(100, Math.round((effectiveProgress / safeTarget) * 100)) : targetPercent
+
+  if (dayOfMonth >= 20 && paceBasis < 50) {
     return {
       target: safeTarget,
       earned,
@@ -81,7 +108,7 @@ export function calculateTargetPace(
     }
   }
 
-  if (dayOfMonth >= 12 && targetPercent < monthProgress * 0.6) {
+  if (dayOfMonth >= 12 && paceBasis < monthProgress * 0.6) {
     return {
       target: safeTarget,
       earned,

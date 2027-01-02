@@ -18,6 +18,8 @@ func TestValidateTable(t *testing.T) {
 		"odyssey_system_config",
 		"odyssey_user_payout_config",
 		"odyssey_member_monthly_targets",
+		"odyssey_member_monthly_adjustments",
+		"odyssey_cap_audit_logs",
 		"odyssey_historical_compensation_grants",
 		"reward_tickets",
 		"user_cosmetics",

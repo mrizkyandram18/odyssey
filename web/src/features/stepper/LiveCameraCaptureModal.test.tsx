@@ -452,4 +452,23 @@ describe('Failure Handling: Clear error displayed without crash', () => {
       expect(tasksApi.submit).toHaveBeenCalledTimes(1)
     })
   })
+
+  it('always opens camera in fullscreen without a small-box toggle', async () => {
+    const gum = vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] })
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: gum } })
+    renderLiveModal({ config: { camera_only: true } })
+    fireEvent.click(screen.getByTestId('open-camera-button'))
+
+    const container = await screen.findByTestId('camera-fullscreen-container')
+    expect(container).toBeInTheDocument()
+    expect(container.parentElement).toBe(document.body)
+    expect(container.className).toContain('fixed')
+    expect(container.className).toContain('inset-0')
+    expect(container.style.width).toBe('100%')
+    expect(container.style.height).toBe('100%')
+    const preview = screen.getByTestId('camera-preview')
+    expect(preview).toBeInTheDocument()
+    expect(preview.className).toContain('object-cover')
+    expect(screen.queryByTestId('toggle-fullscreen-button')).toBeNull()
+  })
 })

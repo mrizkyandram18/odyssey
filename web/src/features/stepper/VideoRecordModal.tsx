@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Video, RefreshCw, X, CheckCircle2, AlertCircle, Clock, ArrowRight, Square, Circle, SwitchCamera } from 'lucide-react'
 import type { TaskView } from '../../shared/types'
@@ -6,6 +7,7 @@ import { tasksApi } from '../../shared/lib/api'
 import { uploadTaskProof } from '../../shared/lib/compress'
 import { isEarningCapError, EARNING_CAP_MESSAGE } from '../../shared/lib/earning'
 import { TaskRevisionBanner } from './TaskRevisionBanner'
+import { useCameraPortraitGuard } from './useCameraPortraitGuard'
 
 interface VideoRecordModalProps {
   task: TaskView
@@ -51,6 +53,49 @@ function formatTimer(totalSeconds: number): string {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+function extractYouTubeVideoId(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (/^[A-Za-z0-9_-]{11}$/.test(trimmed)) return trimmed
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase()
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.split('/').filter(Boolean)[0] || ''
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      const v = parsed.searchParams.get('v') || ''
+      if (/^[A-Za-z0-9_-]{11}$/.test(v)) return v
+      const parts = parsed.pathname.split('/').filter(Boolean)
+      if ((parts[0] === 'embed' || parts[0] === 'shorts') && /^[A-Za-z0-9_-]{11}$/.test(parts[1] || '')) {
+        return parts[1]
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function getReferenceVideo(config: Record<string, any> | undefined): { videoId: string; embedUrl: string; watchUrl: string } | null {
+  const ref = config?.reference_video
+  const candidate =
+    typeof ref === 'string'
+      ? ref
+      : ref && typeof ref === 'object'
+        ? (ref.video_id || ref.url || '')
+        : ''
+  if (typeof candidate !== 'string' || !candidate) return null
+  const videoId = extractYouTubeVideoId(candidate)
+  if (!videoId) return null
+  return {
+    videoId,
+    embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?controls=1&playsinline=1&autoplay=0&rel=0`,
+    watchUrl: `https://www.youtube.com/watch?v=${videoId}`,
+  }
+}
+
 export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   task,
   onClose,
@@ -69,6 +114,7 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   const countdownTimerRef = useRef<number | null>(null)
 
   const recordingCfg = task.config?.recording || {}
+  const referenceVideo = getReferenceVideo(task.config as Record<string, any> | undefined)
   const maxDuration = Math.max(1, Math.min(600, Number(recordingCfg.max_duration_seconds) || 60))
   const rawFacing = recordingCfg.camera_facing || 'user'
   const initialFacing: 'user' | 'environment' = rawFacing === 'environment' ? 'environment' : 'user'
@@ -90,8 +136,11 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
   const [elapsed, setElapsed] = useState(0)
   const [recordedFile, setRecordedFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const { isMobileLandscape } = useCameraPortraitGuard(isCameraOpen && !previewUrl)
   const [actualMime, setActualMime] = useState<string>('')
   const [uploading, setUploading] = useState(false)
+  const [deferring, setDeferring] = useState(false)
+  const canDeferToTomorrow = Boolean((task.config as Record<string, any> | undefined)?.allow_defer_to_tomorrow) && !isRevision && !isAlreadyDone
   const isSubmittingRef = useRef(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(isAlreadyDone)
@@ -134,6 +183,15 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
     }
   }, [isCameraOpen, previewUrl])
 
+  useEffect(() => {
+    if (!isCameraOpen || previewUrl || typeof document === 'undefined') return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [isCameraOpen, previewUrl])
+
   const handleOpenCamera = async () => {
     if (!isSupported) {
       setErrorMessage('Perangkat/browser Anda tidak mendukung akses kamera. Silakan gunakan browser terbaru di HP Anda.')
@@ -150,7 +208,7 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
       // yang diminta tanpa OverconstrainedError, dan JANGAN fallback diam-diam
       // ke kamera yang salah.
       const stream: MediaStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: activeFacing }, width: { ideal: 640, max: 720 }, height: { ideal: 480, max: 1280 } },
+        video: { facingMode: { ideal: activeFacing } },
         audio: true,
       })
       streamRef.current = stream
@@ -240,6 +298,12 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
     }
     setIsRecording(false)
   }, [])
+
+  useEffect(() => {
+    if (isMobileLandscape && isRecording) {
+      stopRecording()
+    }
+  }, [isMobileLandscape, isRecording, stopRecording])
 
   const startActualRecording = useCallback(() => {
     if (!streamRef.current) return
@@ -392,6 +456,171 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
     onClose()
   }
 
+  const handleDeferToTomorrow = async () => {
+    if (deferring || isRequesting || uploading) return
+    setDeferring(true)
+    setErrorMessage(null)
+    try {
+      await tasksApi.defer(task.id)
+      onSuccess()
+      onClose()
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Gagal memindahkan tugas ke besok.')
+    } finally {
+      setDeferring(false)
+    }
+  }
+
+  const fullscreenCameraOverlay = isCameraOpen && !previewUrl ? (
+    <div
+      data-testid="camera-fullscreen-container"
+      className="fixed inset-0 z-[100] bg-black overflow-hidden flex flex-col select-none"
+      style={{ position: 'fixed', top: 0, right: 0, bottom: 0, left: 0, width: '100%', height: '100%' }}
+    >
+      {/* Top overlay bar */}
+      <div
+        className="absolute top-0 inset-x-0 z-20 p-4 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 to-transparent"
+        style={{
+          paddingTop: 'max(1rem, env(safe-area-inset-top))',
+          paddingLeft: 'max(1rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1rem, env(safe-area-inset-right))',
+        }}
+      >
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={isRecording || countdown !== null}
+            onClick={() => { stopStream(); setIsCameraOpen(false) }}
+            className="px-3.5 py-2 rounded-full bg-black/65 hover:bg-black/85 disabled:opacity-50 text-white text-xs font-bold backdrop-blur-md border border-white/20 cursor-pointer"
+          >
+            Batal
+          </button>
+          {isRecording && (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-red-600/90 text-xs text-white font-bold shadow" data-testid="recording-indicator">
+              <Circle className="w-2.5 h-2.5 fill-white text-white animate-pulse" />
+              <span data-testid="recording-timer">{formatTimer(elapsed)} / {formatTimer(maxDuration)}</span>
+            </div>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="switch-camera-overlay-button"
+            onClick={handleSwitchCamera}
+            disabled={isSwitchingCamera || isRequesting || isRecording || countdown !== null}
+            className="px-3 py-2 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20 disabled:opacity-50"
+            title="Putar Kamera (Depan / Belakang)"
+            aria-label="Putar Kamera"
+          >
+            <SwitchCamera className={`w-4 h-4 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+            <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Fullscreen Video Viewfinder */}
+      <div className="relative flex-1 w-full h-full overflow-hidden">
+        <video
+          ref={(el) => {
+            videoRef.current = el
+            if (el && streamRef.current && el.srcObject !== streamRef.current) {
+              el.srcObject = streamRef.current
+              safePlay(el)
+            }
+          }}
+          autoPlay
+          playsInline
+          muted
+          className={`absolute inset-0 w-full h-full object-cover ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`}
+          data-testid="camera-preview"
+        />
+        {isMobileLandscape && (
+          <div
+            data-testid="landscape-guard-overlay"
+            className="absolute inset-0 z-30 bg-black/90 backdrop-blur-sm flex items-center justify-center p-6 text-center"
+          >
+            <p className="text-white text-sm font-bold max-w-xs leading-relaxed">
+              Silakan kembalikan HP ke posisi portrait untuk merekam.
+            </p>
+          </div>
+        )}
+        {countdown !== null && (
+          <div
+            data-testid="countdown-overlay"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/60 backdrop-blur-xs"
+          >
+            <div
+              key={countdown}
+              data-testid="countdown-number"
+              className="w-24 h-24 rounded-full bg-accent-magic text-white flex items-center justify-center font-extrabold text-5xl shadow-2xl border-2 border-white/50 animate-pulse"
+            >
+              {countdown}
+            </div>
+            <p className="mt-3 text-white text-sm font-semibold tracking-wide drop-shadow">
+              Siap-siap bicara santai...
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom large control bar */}
+      <div
+        className="absolute bottom-0 inset-x-0 z-20 p-5 pb-7 bg-gradient-to-t from-black/85 via-black/50 to-transparent"
+        style={{
+          paddingBottom: 'max(1.75rem, env(safe-area-inset-bottom))',
+          paddingLeft: 'max(1.25rem, env(safe-area-inset-left))',
+          paddingRight: 'max(1.25rem, env(safe-area-inset-right))',
+        }}
+      >
+        <div className="max-w-md mx-auto flex items-center gap-3">
+          {countdown !== null ? (
+            <button
+              type="button"
+              data-testid="cancel-countdown-button"
+              onClick={clearCountdown}
+              className="w-full py-4 rounded-2xl bg-white/15 backdrop-blur-md border border-white/30 text-white font-bold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <X className="w-5 h-5" /> Batal Mulai ({countdown})
+            </button>
+          ) : !isRecording ? (
+            <>
+              <button
+                type="button"
+                data-testid="switch-camera-button"
+                onClick={handleSwitchCamera}
+                disabled={isSwitchingCamera || isRequesting || isRecording || countdown !== null}
+                className="py-4 px-4 rounded-2xl bg-white/15 backdrop-blur-md border border-white/25 text-white font-bold flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all disabled:opacity-50"
+                title="Putar Kamera Depan / Belakang"
+                aria-label="Putar Kamera"
+              >
+                <SwitchCamera className={`w-5 h-5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
+                <span className="text-xs whitespace-nowrap">Putar Kamera</span>
+              </button>
+              <button
+                type="button"
+                data-testid="start-recording-button"
+                onClick={handleStartRecording}
+                disabled={isMobileLandscape}
+                className="flex-1 py-4 rounded-2xl bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-extrabold text-base shadow-lg shadow-red-500/30 flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
+              >
+                <Circle className="w-5 h-5 fill-white" /> Mulai Rekam
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              data-testid="stop-recording-button"
+              onClick={stopRecording}
+              className="w-full py-4 rounded-2xl bg-white text-red-600 font-extrabold text-base shadow-xl flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-all"
+            >
+              <Square className="w-5 h-5 fill-red-600" /> Berhenti ({formatTimer(maxDuration - elapsed)} tersisa)
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  ) : null
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
       <motion.div
@@ -420,6 +649,38 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
                 </div>
 
                 {isRevision && <TaskRevisionBanner adminNotes={task.admin_notes} />}
+
+                {referenceVideo && (
+                  <div
+                    data-testid="reference-video-section"
+                    className="rounded-2xl bg-surface border border-border-subtle p-3.5 space-y-2.5 overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-text-primary">Video Referensi</span>
+                      <a
+                        href={referenceVideo.watchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="reference-video-fallback-link"
+                        className="text-[11px] font-semibold text-accent-magic hover:underline shrink-0"
+                      >
+                        Buka di YouTube
+                      </a>
+                    </div>
+                    <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black border border-border-subtle">
+                      <iframe
+                        data-testid="reference-video-iframe"
+                        src={referenceVideo.embedUrl}
+                        title="Video Referensi"
+                        className="absolute inset-0 w-full h-full"
+                        loading="eager"
+                        allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        allowFullScreen
+                      />
+                    </div>
+                  </div>
+                )}
 
                 <div className="rounded-2xl bg-surface border border-border-subtle p-4 space-y-3">
                   <div className="flex items-center justify-between">
@@ -477,108 +738,29 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
                     <span>Perangkat/browser Anda tidak mendukung perekaman video langsung. Gunakan Chrome/Safari terbaru di HP Anda.</span>
                   </div>
                 ) : !previewUrl ? (
-                  <>
-                    {!isCameraOpen ? (
+                  <div className="space-y-2.5">
+                    <button
+                      type="button"
+                      data-testid="open-camera-button"
+                      onClick={handleOpenCamera}
+                      disabled={isRequesting || deferring}
+                      className="w-full py-4 rounded-2xl bg-accent-magic text-white font-bold shadow-lg shadow-accent-magic/30 hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      <Video className="w-5 h-5" />
+                      {isRequesting ? 'Membuka Kamera...' : isRevision ? 'Rekam Video Ulang' : 'Buka Kamera'}
+                    </button>
+                    {canDeferToTomorrow && (
                       <button
                         type="button"
-                        data-testid="open-camera-button"
-                        onClick={handleOpenCamera}
-                        disabled={isRequesting}
-                        className="w-full py-4 rounded-2xl bg-accent-magic text-white font-bold shadow-lg shadow-accent-magic/30 hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-2"
+                        data-testid="defer-task-button"
+                        onClick={handleDeferToTomorrow}
+                        disabled={deferring || isRequesting}
+                        className="w-full py-3 rounded-2xl bg-surface border border-border-subtle text-text-secondary hover:text-text-primary hover:bg-surface-elevated font-bold text-xs disabled:opacity-50 cursor-pointer transition-colors"
                       >
-                        <Video className="w-5 h-5" />
-                        {isRequesting ? 'Membuka Kamera...' : isRevision ? 'Rekam Video Ulang' : 'Buka Kamera'}
+                        {deferring ? 'Memindahkan ke Besok...' : '⏭️ Kerjakan Besok'}
                       </button>
-                    ) : (
-                      <div className="space-y-3">
-                        <div className="relative aspect-[4/3] w-full max-w-[360px] mx-auto rounded-2xl overflow-hidden border-2 border-accent-magic bg-black">
-                          <video ref={videoRef} autoPlay playsInline muted className={`w-full h-full object-cover ${activeFacing === 'user' ? 'scale-x-[-1]' : ''}`} data-testid="camera-preview" />
-                          <button
-                            type="button"
-                            data-testid="switch-camera-overlay-button"
-                            onClick={handleSwitchCamera}
-                            disabled={isSwitchingCamera || isRequesting || isRecording || countdown !== null}
-                            className="absolute top-2.5 right-2.5 z-10 px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/85 active:scale-95 text-white backdrop-blur-md flex items-center gap-1.5 text-xs font-bold transition-all shadow-md cursor-pointer border border-white/20"
-                            title="Putar Kamera (Depan / Belakang)"
-                            aria-label="Putar Kamera"
-                          >
-                            <SwitchCamera className={`w-3.5 h-3.5 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
-                            <span>{activeFacing === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
-                          </button>
-                          {countdown !== null && (
-                            <div
-                              data-testid="countdown-overlay"
-                              className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/60 backdrop-blur-xs"
-                            >
-                              <div
-                                key={countdown}
-                                data-testid="countdown-number"
-                                className="w-20 h-20 rounded-full bg-accent-magic text-white flex items-center justify-center font-extrabold text-4xl shadow-2xl border-2 border-white/50 animate-pulse"
-                              >
-                                {countdown}
-                              </div>
-                              <p className="mt-3 text-white text-xs font-semibold tracking-wide drop-shadow">
-                                Siap-siap bicara santai...
-                              </p>
-                            </div>
-                          )}
-                          {isRecording && (
-                            <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/60 text-xs text-white font-bold" data-testid="recording-indicator">
-                              <Circle className="w-2.5 h-2.5 fill-red-500 text-red-500 animate-pulse" />
-                              <span data-testid="recording-timer">{formatTimer(elapsed)} / {formatTimer(maxDuration)}</span>
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex gap-2">
-                          {countdown !== null ? (
-                            <button
-                              type="button"
-                              data-testid="cancel-countdown-button"
-                              onClick={clearCountdown}
-                              className="w-full py-3 rounded-xl bg-surface-elevated border border-border-subtle text-text-secondary font-bold hover:bg-surface flex items-center justify-center gap-2"
-                            >
-                              <X className="w-4 h-4" /> Batal Mulai ({countdown})
-                            </button>
-                          ) : !isRecording ? (
-                            <>
-                              <button type="button" onClick={() => { stopStream(); setIsCameraOpen(false) }} className="py-3 px-3.5 rounded-xl bg-surface-elevated border border-border-subtle text-text-secondary font-bold hover:bg-surface">
-                                Batal
-                              </button>
-                              <button
-                                type="button"
-                                data-testid="switch-camera-button"
-                                onClick={handleSwitchCamera}
-                                disabled={isSwitchingCamera || isRequesting || isRecording || countdown !== null}
-                                className="py-3 px-3 rounded-xl bg-surface-elevated border border-border-subtle text-text-primary font-bold hover:bg-surface flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 transition-all"
-                                title="Putar Kamera Depan / Belakang"
-                                aria-label="Putar Kamera"
-                              >
-                                <SwitchCamera className={`w-4 h-4 text-accent-magic ${isSwitchingCamera ? 'animate-spin' : ''}`} />
-                                <span className="text-xs whitespace-nowrap">Putar Kamera</span>
-                              </button>
-                              <button
-                                type="button"
-                                data-testid="start-recording-button"
-                                onClick={handleStartRecording}
-                                className="flex-1 py-3 rounded-xl bg-red-500 text-white font-bold shadow hover:brightness-110 flex items-center justify-center gap-2"
-                              >
-                                <Circle className="w-4 h-4 fill-white" /> Mulai Rekam
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              data-testid="stop-recording-button"
-                              onClick={stopRecording}
-                              className="w-full py-3 rounded-xl bg-surface-elevated border-2 border-red-500 text-red-500 font-bold flex items-center justify-center gap-2"
-                            >
-                              <Square className="w-4 h-4 fill-red-500" /> Berhenti ({formatTimer(maxDuration - elapsed)} tersisa)
-                            </button>
-                          )}
-                        </div>
-                      </div>
                     )}
-                  </>
+                  </div>
                 ) : (
                   <div className="space-y-3">
                     <div className="relative aspect-[4/3] w-full max-w-[360px] mx-auto rounded-2xl overflow-hidden border-2 border-accent-magic bg-black">
@@ -650,6 +832,9 @@ export const VideoRecordModal: React.FC<VideoRecordModalProps> = ({
           </AnimatePresence>
         </div>
       </motion.div>
+      {fullscreenCameraOverlay && typeof document !== 'undefined'
+        ? createPortal(fullscreenCameraOverlay, document.body)
+        : fullscreenCameraOverlay}
     </div>
   )
 }
